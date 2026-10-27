@@ -43,6 +43,11 @@ class StrategyStore:
 
     # -- 查询 --------------------------------------------------------------
 
+    @property
+    def path(self) -> Optional[Path]:
+        """策略文件路径（云端比对 mtime 用）；内存模式为 None。"""
+        return self._path
+
     def list(self) -> list[Strategy]:
         return list(self._strategies)
 

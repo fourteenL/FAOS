@@ -151,26 +151,45 @@ def _on_ctp_ready(state, ctp) -> None:
     """CTP 就绪（合约加载完成）：云端策略同步 + 刷新合约种子 + 重订行情（兜底）+
     清理上一柜台会话残留挂单（同账号异地登录/异常退出遗留）+ 持仓校正。"""
     manager = state.manager
-    # 云端优先覆盖（2026-10-27 用户需求）：换机登录直接接管上次订阅/持仓账本。
-    # 云端无数据（首次使用）→ 上传本地为初始。覆盖必须在 clamp/reconcile 之前。
+    # 云端同步（2026-10-28 用户定稿：内容+时间最新者优先）——云端与本地比对：
+    # 云端较新 → 覆盖本地；本机较新 → 上传覆盖云端；本地有云端无 → 上传作初始基线。
+    # 覆盖必须在 clamp/reconcile 之前。两台机时钟差会影响判断，日志打印两侧时间。
     cloud = getattr(state, "cloud_sync", None)
     if cloud is not None and cloud.enabled:
         try:
             cloud.set_account(state.settings.ctp.用户名)
-            data = cloud.pull()
-            if data is None:  # 键不存在/未配置/不可达：上传本地为初始基线
+            cloud_data = cloud.pull()
+            from datetime import datetime as _dt2
+            from pathlib import Path as _Path
+
+            from faos_app.cloud_sync import decide_sync
+
+            local_path = manager.store.path or (_Path(default_data_dir()) / "strategies.json")
+            try:
+                local_mtime = local_path.stat().st_mtime
+            except OSError:
+                local_mtime = 0.0
+            local_count = len(manager.store.list())
+            verdict = decide_sync(cloud_data, local_mtime, local_count)
+            if verdict == "apply_cloud":
+                n = _apply_cloud_strategies(state, cloud_data["strategies"])
+                log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端较新，覆盖本地 {n} 条策略"
+                    f"（云端时间 {cloud_data.get('updated_at')} vs 本地 mtime "
+                    f"{_dt2.fromtimestamp(local_mtime).isoformat(timespec='seconds')}）")
+                state.pusher.notice(
+                    "info", f"云端策略同步：云端数据较新，已覆盖本地（{n} 条策略）——"
+                    "如与本机预期不符请核对")
+            else:
                 payload = "[\n" + ",\n".join(
                     "  " + s.model_dump_json() for s in manager.store.list()) + "\n]"
                 if cloud.upload_local(payload):
+                    log(f"FAOS_CLOUD_LOCAL_WON {cloud.key} 本机数据较新（或云端无数据），"
+                        f"已上传 {local_count} 条覆盖云端")
                     state.pusher.notice(
-                        "info", "云端策略同步：已上传本机数据作为初始基线"
+                        "info", f"云端策略同步：本机数据较新，已上传云端（{local_count} 条策略）"
+                        if cloud_data is not None else
+                        "云端策略同步：云端无该账号数据，已上传本机数据作为初始基线"
                         "（其他电脑登录同一账号将自动同步）")
-            else:
-                n = _apply_cloud_strategies(state, data)
-                log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端覆盖本地 {n} 条策略")
-                state.pusher.notice(
-                    "info", f"云端策略同步：已用云端数据覆盖本地（{n} 条策略，"
-                    "云端优先）——如与本机预期不符请核对")
         except Exception as e:
             log(f"FAOS_CLOUD_SYNC_FAIL {e}")
     try:

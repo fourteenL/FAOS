@@ -82,8 +82,9 @@ class CloudSync:
     # -- 读取（同步，登录早期调用） ----------------------------------------------
 
     def pull(self) -> Optional[dict]:
-        """拉取该账号的云端策略数据。返回 dict（strategies 数组 payload）；
-        键不存在 → None（首次使用）；未配置/不可达/数据损坏 → None 且记日志。"""
+        """拉取该账号的云端策略数据。返回 {"updated_at": iso|None, "strategies": [...]}
+        （云端包装格式，updated_at=None=旧版纯数组格式）；键不存在 → None（首次使用）；
+        未配置/不可达/数据损坏 → None 且记日志。"""
         client = self._get_client()
         if client is None or self.key is None:
             return None
@@ -106,25 +107,45 @@ class CloudSync:
 
             log(f"FAOS_CLOUD_CORRUPT 云端数据非法 JSON（{e}），忽略（保持本地）")
             return None
-        if not isinstance(data, list):
+        if isinstance(data, list):  # 旧版格式（beta.26 前的纯数组）：无时间戳
             from faos_app.log import log
 
-            log(f"FAOS_CLOUD_CORRUPT 云端数据顶层非数组，忽略（保持本地）")
-            return None
+            log(f"FAOS_CLOUD_PULL {self.key} 旧格式 {len(data)} 条（无时间戳，视为较旧）")
+            return {"updated_at": None, "strategies": data}
+        if isinstance(data, dict) and isinstance(data.get("strategies"), list):
+            from faos_app.log import log
+
+            log(f"FAOS_CLOUD_PULL {self.key} {len(data['strategies'])} 条"
+                f"（云端时间 {data.get('updated_at')}）")
+            return data
         from faos_app.log import log
 
-        log(f"FAOS_CLOUD_PULL {self.key} {len(data)} 条")
-        return data
+        log("FAOS_CLOUD_CORRUPT 云端数据结构非预期，忽略（保持本地）")
+        return None
 
     # -- 写入 ----------------------------------------------------------------
 
+    @staticmethod
+    def _wrap(payload: str) -> str:
+        """数组 payload → 云端包装格式（内容+时间戳，2026-10-28 用户定稿：
+        云端/本地比对，时间新者优先）。解析失败原样存（store 产出的 payload
+        恒为合法 JSON，此分支仅防御）。"""
+        try:
+            strategies = json.loads(payload)
+        except Exception:
+            return payload
+        from datetime import datetime
+
+        return json.dumps({"updated_at": datetime.now().isoformat(timespec="microseconds"),
+                           "strategies": strategies}, ensure_ascii=False)
+
     def upload_local(self, payload: str) -> bool:
-        """同步上传（云端首次引导/覆盖回写）：成功返回 True。"""
+        """同步上传（云端首次引导/本机较新覆盖）：成功返回 True。"""
         client = self._get_client()
         if client is None or self.key is None:
             return False
         try:
-            client.set(self.key, payload)
+            client.set(self.key, self._wrap(payload))
             from faos_app.log import log
 
             log(f"FAOS_CLOUD_PUSHED {self.key}（同步）")
@@ -173,10 +194,43 @@ class CloudSync:
         if client is None or self.key is None:
             return True  # 未配置/不可达：放弃（不空转），本地交易不受影响
         try:
-            client.set(self.key, payload)
+            client.set(self.key, self._wrap(payload))
             return True
         except Exception as e:
             from faos_app.log import log
 
             log(f"FAOS_CLOUD_PUSH_ERROR {e}")
             return False
+
+
+def _parse_iso(value):
+    """ISO 时间戳解析；失败返回 None。"""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(value))
+    except Exception:
+        return None
+
+
+def decide_sync(cloud: Optional[dict], local_mtime: float, local_count: int) -> str:
+    """云端 vs 本地比对决策（2026-10-28 用户定稿：内容+时间最新者优先）。
+
+    返回 "apply_cloud"（云端覆盖本地）| "push_local"（本地上传覆盖云端）。
+    - 云端无数据/损坏 → push_local（本地有则上传作基线；本地也空则写空基线）
+    - 本地空且云端有内容 → apply_cloud（空本地接收云端，无论时间）
+    - 云端旧格式（无时间戳）或时间损坏 → 本地有数据则 push_local（视为较旧）
+    - 双方都有：云端 updated_at > 本地文件 mtime → apply_cloud，否则 push_local
+      （两台机器时钟差会影响该判断，日志会打印两侧时间供排查）
+    """
+    if cloud is None:
+        return "push_local"
+    cloud_count = len(cloud.get("strategies") or [])
+    if cloud_count > 0 and local_count <= 0:
+        return "apply_cloud"  # 本地空：云端有内容就接收
+    if local_count <= 0:
+        return "push_local"  # 双方皆空：写空基线
+    at = _parse_iso(cloud.get("updated_at"))
+    if at is None:  # 旧格式/时间坏：无时间依据，本地有效数据优先
+        return "push_local"
+    return "apply_cloud" if at.timestamp() > local_mtime else "push_local"
