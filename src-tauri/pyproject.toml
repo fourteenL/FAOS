@@ -11,6 +11,7 @@ dependencies = [
     "pytauri==0.8.*",
     "pydantic==2.*",
     "anyio==4.*",
+    "redis>=5",
 ]
 
 [tool.setuptools.packages.find]

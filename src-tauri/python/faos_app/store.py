@@ -37,6 +37,9 @@ class StrategyStore:
         # 会话内单调编号：删除不复用；跨重启可能复用已删最大号（编号仅展示用）
         self._max_ever = max((s.id for s in self._strategies), default=0)
         self._lock = threading.Lock()  # portal/vnpy 线程并发写保护
+        # 落盘钩子（main 注入：云端 Redis 双写，2026-10-27）——payload=strategies
+        # JSON 文本（与文件字节一致）；钩子异常不影响本地落盘
+        self.save_hook = None
 
     # -- 查询 --------------------------------------------------------------
 
@@ -85,6 +88,15 @@ class StrategyStore:
             self._flush()
         return removed
 
+    def replace_all(self, strategies):
+        """整体替换（云端覆盖用，2026-10-27）：传入已校验的 Strategy 列表，落盘；
+        编号锚点抬升防复用。（签名不加 list[Strategy] 注解——类体内方法名 list
+        遮蔽内建，注解即时求值会 TypeError）"""
+        self._strategies = list(strategies)
+        self._max_ever = max(self._max_ever,
+                             max((s.id for s in self._strategies), default=0))
+        self._flush()
+
     # -- 持久化 ------------------------------------------------------------
 
     def _flush(self) -> None:
@@ -96,6 +108,13 @@ class StrategyStore:
         tmp = self._path.with_suffix(self._path.suffix + ".tmp")
         tmp.write_text(payload, encoding="utf-8")
         os.replace(tmp, self._path)
+        if self.save_hook is not None:
+            try:
+                self.save_hook(payload)
+            except Exception as e:
+                from faos_app.log import log
+
+                log(f"FAOS_STORE_HOOK_FAIL {e}")  # 钩子（云同步）失败不影响本地落盘
 
 
 def _load_resilient(path: Path) -> tuple[list[Strategy], Optional[str]]:

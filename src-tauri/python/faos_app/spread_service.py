@@ -595,6 +595,22 @@ class SpreadService:
         s.held_units = round(s.held_long_units - s.held_short_units, 6)
         self._store.update(s)
         self._push.strategy(s)
+        # 平仓完成即清（2026-10-27 用户定稿，修「平 3 出 5」改价接力平）：平仓是
+        # 一次性动作，全部成交后同向残留的平仓触发单（改价/连点产生的排队单）
+        # 自动撤销——旧实现会在上一张完成后立即接力执行（10-27 夜盘实证：@36
+        # 成交 3 份后 @99 触发单立刻点火又平 2 份）。想继续平请再点平仓按钮。
+        if item.status == Status.ALLTRADED and closing and action is not None:
+            residue = [t for t in s.triggers if t.is_close and t.action == action]
+            if residue:
+                s.triggers = [t for t in s.triggers if t not in residue]
+                self._store.update(s)
+                self._push.strategy(s)
+                log(f"FAOS_OP #{s.id} {s.pair} 平仓完成（{traced:g} 份），自动撤销残留"
+                    f"平仓挂单 {[(t.action.value, t.spread) for t in residue]}"
+                    "（防改价接力平；继续平请重新点平仓）")
+                self._push.notice(
+                    "info", f"#{s.id} {s.pair} 平仓已完成，残留的平仓挂单已自动撤销"
+                    "（继续平仓请重新点「平仓」按钮）")
         # 停止/超时路径的部分成交：两腿可能未对冲完（单腿敞口）——点名提醒核对
         if item.status == Status.CANCELLED and item.traded_volume > 0:
             self._push.notice(

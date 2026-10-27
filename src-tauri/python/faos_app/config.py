@@ -108,6 +108,16 @@ class LogSettings(BaseModel):
     days: int = 15  # 日志保留天数（按天分文件，过期自动清理）
 
 
+class CloudSettings(BaseModel):
+    # 云端策略同步（Redis，2026-10-27）：strategies.json 全量双写、换机登录云端优先覆盖。
+    # 分离字段（不用 URL——密码含 #/% 等字符会被 URL 解析截断）；空 host=禁用。
+    # 凭据随包分发（settings.local.json→构建 dist→安装机），不进 git 仓库。
+    redis_host: str = ""
+    redis_port: int = 6379
+    redis_password: str = ""
+    redis_db: int = 0
+
+
 SHFE_PRODUCTS_DEFAULT = [
     "ad", "ag", "al", "ao", "au", "br", "bu", "cu", "fu", "hc",
     "ni", "op", "pb", "rb", "ru", "sn", "sp", "ss", "wr", "zn",
@@ -126,6 +136,7 @@ class Settings(BaseModel):
     ctp: CtpSettings = CtpSettings()
     algo: AlgoSettings = AlgoSettings()
     log: LogSettings = LogSettings()
+    cloud: CloudSettings = CloudSettings()
     products: list[str] = SHFE_PRODUCTS_DEFAULT  # 表格上方品种筛选列表，配置文件可增删
     product_dominant: dict[str, str] = {}  # 品种主力合约配置覆盖（如 {"ag": "2612"}；缺省=最近未来月自动推断）
     # 柜台环境列表（登录页可增删）：config/ctp_environments.json > 内置默认

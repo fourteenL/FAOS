@@ -37,6 +37,14 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
     store = StrategyStore(default_data_dir() / "strategies.json")
     if store.recovered_note:  # 坏文件自愈（2026-10-26）：界面提醒，证据在备份文件
         pusher.notice("warn", f"策略数据恢复：{store.recovered_note}")
+    from faos_app.cloud_sync import CloudSync
+
+    # 云端策略同步（2026-10-27）：strategies.json 落盘即异步双写 Redis；
+    # CTP 就绪后云端优先覆盖本地（见 _on_ctp_ready）。未配置/不可达静默降级。
+    cs = settings.cloud
+    cloud = CloudSync(cs.redis_host, cs.redis_port, cs.redis_password, cs.redis_db)
+    store.save_hook = cloud.push_async
+
     from faos_app.ctp import CtpService
 
     ctp = CtpService(push=pusher)
@@ -107,6 +115,7 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
         from faos_app.leg_ops import LegOps
 
         state.leg_ops = LegOps(ctp, store, chasing_provider=spread_service.chasing_texts)
+        state.cloud_sync = cloud
         # CTP 就绪（合约查询完成）后经 portal 串行化做持仓校正
         ctp.on_ready = lambda: portal.start_task_soon(_on_ctp_ready, state, ctp)
     except Exception as e:  # CTP 初始化失败不阻塞应用启动
@@ -116,10 +125,54 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
     return state
 
 
+def _apply_cloud_strategies(state, data: list) -> int:
+    """云端 strategies 覆盖本地（2026-10-27 用户定稿：云端优先）：校验→整体替换
+    （落盘）→recover（清算法状态/账本结转/重订行情）→推送前端。坏条跳过不崩。"""
+    from faos_app.models import Strategy
+
+    good, bad_idx = [], []
+    for i, x in enumerate(data):
+        try:
+            good.append(Strategy.model_validate(x))
+        except Exception:
+            bad_idx.append(i)
+    manager = state.manager
+    manager.store.replace_all(good)
+    manager.recover()  # 触发单保留重挂、订阅是会话态必须重订
+    for s in manager.store.list():
+        state.pusher.strategy(s)
+    if bad_idx:
+        state.pusher.notice(
+            "warn", f"云端策略数据第 {bad_idx} 条损坏已跳过（保留 {len(good)} 条）")
+    return len(good)
+
+
 def _on_ctp_ready(state, ctp) -> None:
-    """CTP 就绪（合约加载完成）：刷新合约种子 + 重订行情（兜底）+
+    """CTP 就绪（合约加载完成）：云端策略同步 + 刷新合约种子 + 重订行情（兜底）+
     清理上一柜台会话残留挂单（同账号异地登录/异常退出遗留）+ 持仓校正。"""
     manager = state.manager
+    # 云端优先覆盖（2026-10-27 用户需求）：换机登录直接接管上次订阅/持仓账本。
+    # 云端无数据（首次使用）→ 上传本地为初始。覆盖必须在 clamp/reconcile 之前。
+    cloud = getattr(state, "cloud_sync", None)
+    if cloud is not None and cloud.enabled:
+        try:
+            cloud.set_account(state.settings.ctp.用户名)
+            data = cloud.pull()
+            if data is None:  # 键不存在/未配置/不可达：上传本地为初始基线
+                payload = "[\n" + ",\n".join(
+                    "  " + s.model_dump_json() for s in manager.store.list()) + "\n]"
+                if cloud.upload_local(payload):
+                    state.pusher.notice(
+                        "info", "云端策略同步：已上传本机数据作为初始基线"
+                        "（其他电脑登录同一账号将自动同步）")
+            else:
+                n = _apply_cloud_strategies(state, data)
+                log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端覆盖本地 {n} 条策略")
+                state.pusher.notice(
+                    "info", f"云端策略同步：已用云端数据覆盖本地（{n} 条策略，"
+                    "云端优先）——如与本机预期不符请核对")
+        except Exception as e:
+            log(f"FAOS_CLOUD_SYNC_FAIL {e}")
     try:
         n = ctp.refresh_contract_seed()
         if n:
