@@ -479,11 +479,13 @@ class SpreadService:
             f"{trade.volume} → {s.leg_book.get(trade.vt_symbol.split('.')[0])}")
 
     def _plan_close_split(self, strategy: Strategy, trigger) -> tuple:
-        """平仓显式今昨拆分（2026-10-26 重写，账户级净仓转换退役）：
+        """平仓显式今昨拆分（2026-10-28 修订：账本∩柜台逐桶，保策略归属）：
         - 总量=触发单 lots（落单/点火时已 clamp 到 close_pool=账本∩柜台；账本
           为 0 而柜台有仓的老策略兜底语义保留）——不超出账本归属，不吃他策略仓；
-        - 今昨结构=柜台实际持仓（OffsetConverter，成交即时更新）先昨后今
-          （上期所平今费率高）；
+        - 今昨结构=**先平本策略账本归属的今昨**（逐桶 ∩ 柜台实际），归属外/账本
+          未建的量才按柜台实际先昨后今兜底——10-28 夜盘实证：纯柜台拆分在共享
+          B 腿上会吃掉他策略归属的昨仓（#28 平昨 2 中 1 手属他策略账本，
+          BOOK_NEGATIVE 归零后各策略加总≠柜台，「与无限易对不上数」）；
         - 发单量=两腿可用量取小（价差份两腿齐平）；柜台不足→按实际可平量发
           （缺口告警），宁可少平，绝不溢出走净仓转换反手开新仓（10-26 夜盘
           事故单实证：A 腿开新仓+B 腿吃共享腿他策略昨仓）。
@@ -492,6 +494,11 @@ class SpreadService:
         book = self._position_book()
         if book is None:
             return None, 0.0
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import roll_book
+
+        roll_book(strategy, _dt.now())
         key = "short" if trigger.action == TriggerAction.open_long else "long"
         opp = "long" if key == "short" else "short"
         legs = (strategy.leg_a, strategy.leg_b)
@@ -499,9 +506,13 @@ class SpreadService:
         for i, leg in enumerate(legs):
             row = book.get(vt_symbol_of(leg)) or {}
             d = key if i == 0 else opp
-            rows.append({"yd": max(0.0, float(row.get(f"{d}_yd", 0) or 0)),
-                         "td": max(0.0, float(row.get(f"{d}_td", 0) or 0))})
-        send = min([float(trigger.lots)] + [r["yd"] + r["td"] for r in rows])
+            acct_yd = max(0.0, float(row.get(f"{d}_yd", 0) or 0))
+            acct_td = max(0.0, float(row.get(f"{d}_td", 0) or 0))
+            own = (strategy.leg_book or {}).get(leg) or {}
+            rows.append({"acct_yd": acct_yd, "acct_td": acct_td,
+                         "own_yd": max(0.0, float(own.get(f"{d}_yd", 0) or 0)),
+                         "own_td": max(0.0, float(own.get(f"{d}_td", 0) or 0))})
+        send = min([float(trigger.lots)] + [r["acct_yd"] + r["acct_td"] for r in rows])
         if 1e-9 < send < trigger.lots - 1e-9:
             self._push.notice(
                 "warn",
@@ -513,8 +524,12 @@ class SpreadService:
         split = {}
         for leg, r in zip(legs, rows):
             vt = vt_symbol_of(leg)
-            yd = min(r["yd"], send)
-            td = min(r["td"], send - yd)
+            # 先平自己账本归属的昨/今（逐桶 ∩ 柜台），归属外的量按柜台剩余先昨后今
+            yd = min(r["own_yd"], r["acct_yd"], send)
+            td = min(r["own_td"], r["acct_td"], send - yd)
+            rem = send - yd - td
+            yd += min(rem, r["acct_yd"] - yd)  # 归属外溢出：柜台剩余昨仓优先（省费）
+            td += send - yd - td
             split[vt] = {"yd": round(yd, 6), "td": round(td, 6)}
         return split, round(send, 6)
 
@@ -530,7 +545,10 @@ class SpreadService:
                 "暂不下单；请检查两腿合约流动性，长期无价差将超时自动停止")
         self._algo_latest[item.spread_name] = item  # 未完成算法的最新快照
         if item.algoid in self._algo_started:
-            self._algo_traded[item.algoid] = item.traded_volume
+            # 腿部感知的已成交量（2026-10-28）：价差口径两腿取小，单腿成交时为 0
+            # ——重挂判定/敞口检测按腿部最大成交
+            self._algo_traded[item.algoid] = max(
+                item.traded_volume, getattr(item, "leg_max_traded", 0) or 0)
         d = asdict(item)
         d["direction"] = getattr(item.direction, "value", str(item.direction))
         d["status"] = getattr(item.status, "value", str(item.status))
@@ -612,10 +630,15 @@ class SpreadService:
                     "info", f"#{s.id} {s.pair} 平仓已完成，残留的平仓挂单已自动撤销"
                     "（继续平仓请重新点「平仓」按钮）")
         # 停止/超时路径的部分成交：两腿可能未对冲完（单腿敞口）——点名提醒核对
-        if item.status == Status.CANCELLED and item.traded_volume > 0:
+        # 停止/超时路径的部分成交：两腿可能未对冲完（单腿敞口）——点名提醒核对。
+        # 按腿部最大成交判定（2026-10-28：价差口径 traded 两腿取小，A 成交 B 未成交
+        # 时为 0 → 旧条件漏报单腿敞口，10-28 夜盘 #27 实证）
+        leg_max = getattr(item, "leg_max_traded", 0) or 0
+        if item.status == Status.CANCELLED and max(item.traded_volume, leg_max) > 0:
             self._push.notice(
                 "warn",
-                f"{item.spread_name} 算法停止时已成交 {item.traded_volume:.0f} 份，"
+                f"{item.spread_name} 算法停止时已成交 {item.traded_volume:.0f} 份"
+                f"（腿部最大成交 {leg_max:g} 份），"
                 "两腿可能未全部对冲（单腿敞口），请在腿部卡片/无限易核对持仓")
         if self._monitor is not None:
             self._monitor.on_algo_finished(s.id, item.algoid)

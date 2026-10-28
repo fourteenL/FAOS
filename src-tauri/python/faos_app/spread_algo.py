@@ -35,10 +35,16 @@ def leg_order_price(tick, pricetick: float, slip: int, order_type: str, side: st
 
 @dataclass
 class FaosAlgoItem(AlgoItem):
-    """带逐跳计数的算法快照：chase_a/chase_b = 该腿委托已发出次数（首报+每次追价）。"""
+    """带逐跳计数的算法快照：chase_a/chase_b = 该腿委托已发出次数（首报+每次追价）。
+
+    leg_max_traded = 腿部最大成交量（2026-10-28）：价差口径 traded_volume=两腿
+    取小，A 成交 B 未成交时为 0——单腿敞口检测（看门狗重挂/停止告警）必须按
+    腿部最大成交判定（10-28 夜盘 #27 A 腿平昨 1 成交、B 腿 300s 未成交被停，
+    traded=0 → 敞口警告没弹、看门狗误当零成交尝试重挂）。"""
 
     chase_a: int = 0
     chase_b: int = 0
+    leg_max_traded: float = 0.0
 
 
 class FaosTakerAlgo(SpreadTakerAlgo):
@@ -69,7 +75,9 @@ class FaosTakerAlgo(SpreadTakerAlgo):
         base = super().get_item()
         active = self.spread.active_leg.vt_symbol
         passive_total = sum(n for sym, n in self.leg_sends.items() if sym != active)
-        return FaosAlgoItem(**asdict(base), chase_a=self.leg_sends.get(active, 0), chase_b=passive_total)
+        leg_max = max(self.leg_traded.values(), default=0) if self.leg_traded else 0
+        return FaosAlgoItem(**asdict(base), chase_a=self.leg_sends.get(active, 0),
+                            chase_b=passive_total, leg_max_traded=float(leg_max))
 
     def take_active_leg(self) -> None:
         """主动腿一次报全量（2026-10-20 夜盘实证：基类按盘口量分轮——单份 2 被

@@ -41,6 +41,27 @@ def _is_delivery_month(symbol: str) -> bool:
     return ym == (today.year, today.month)
 
 
+_SENTINEL_ABS = 999  # 「立即触发」哨兵价阈值（±999/±9999）：跳过配对校验
+
+
+def _validate_price_pair(open_price: float, close_price: float, side_zh: str) -> None:
+    """开平价差配对校验（2026-10-28 用户需求）：多开 < 多平、空开 > 空平——
+    开平方向价差不满足时平仓必亏（低价开高价平/高价开低价平才有利润）。
+    任一侧未设置（0）或为哨兵价（|价|≥999 立即触发用）→ 跳过。"""
+    if not open_price or not close_price:  # 未设置（None/0）→ 无配对可校验
+        return
+    if abs(open_price) >= _SENTINEL_ABS or abs(close_price) >= _SENTINEL_ABS:
+        return
+    if side_zh == "做多" and open_price >= close_price:
+        raise ValueError(
+            f"做多开仓价 {open_price:g} 不低于平仓价 {close_price:g}"
+            f"（多开必须小于多平：低价开、高价平才有利润）")
+    if side_zh == "做空" and open_price <= close_price:
+        raise ValueError(
+            f"做空开仓价 {open_price:g} 不高于平仓价 {close_price:g}"
+            f"（空开必须大于空平：高价开、低价平才有利润）")
+
+
 _MANUAL_FIELD = {
     TriggerAction.open_short: "manual_open_short",
     TriggerAction.open_long: "manual_open_long",
@@ -496,7 +517,36 @@ class StrategyManager:
                     f"超出{'做多' if key == 'long' else '做空'}总份限制："
                     f"持仓 {held_dir:g} + 在途 {pend[key]:g} + 本单 {effective:g}"
                     f" = {after:g} 份 > 总份 {s.total_lots:g} 份（做多/做空各自限总份）")
-        setattr(s, _MANUAL_FIELD[action], spread)  # 下单价保存进策略价差（行情退役后差价来源=人工）
+        # 开平价差配对校验（2026-10-28）：按**通道侧**定位开/平字段——平仓通道
+        # 反向归属（平空=open_long(is_close) 属做空侧，平多=open_short(is_close)
+        # 属做多侧，与方向级停止同一口径）；以写入后的生效值校验（新值优先、
+        # 未写侧用已存值）；哨兵价/未设置跳过
+        if is_close_order:
+            side_zh = "做空" if action == TriggerAction.open_long else "做多"
+        elif action in (TriggerAction.open_short, TriggerAction.close_short):
+            side_zh = "做空"
+        else:
+            side_zh = "做多"
+        if side_zh == "做空":
+            open_f, close_f = "manual_open_short", "manual_close_short"
+        else:
+            open_f, close_f = "manual_open_long", "manual_close_long"
+        writes_open = not is_close_order and action in (TriggerAction.open_short,
+                                                        TriggerAction.open_long)
+        if writes_open:
+            new_open = spread
+            new_close = companion_spread if companion_spread is not None \
+                else getattr(s, close_f)
+        else:  # 平仓单写平价字段（含平仓通道反向单与原生 close_* 动作）
+            new_open = getattr(s, open_f)
+            new_close = spread
+        _validate_price_pair(new_open, new_close, side_zh)
+        if is_close_order and action in (TriggerAction.open_short, TriggerAction.open_long):
+            # 平仓通道价格写入对应侧平价字段（2026-10-28 修存量 bug：旧实现按
+            # 动作写字段——平空把空平价覆盖进 manual_open_long 多开价列）
+            setattr(s, close_f, spread)
+        else:
+            setattr(s, _MANUAL_FIELD[action], spread)  # 下单价保存进策略价差（行情退役后差价来源=人工）
         if companion_spread is not None:  # 开仓下单时对应平仓价一并保存（用户定稿）
             setattr(s, _CLOSE_COMPANION[action], companion_spread)
         from faos_app.log import log
