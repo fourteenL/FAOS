@@ -64,6 +64,9 @@ class Strategy(BaseModel):
     max_cancels_a: int = 2000  # A 腿撤单上限（风控：超限拒挂新单；策略管理面板可配）
     cancel_count_a: int = 0  # A 腿已撤销委托累计（CTP 回报驱动，持久化）
     cancelled_orderids: list[str] = []  # 已计数的撤单单号（去重；重启后从持久化值继续）
+    # 撤单数归属交易日（2026-10-31 用户定稿：自记当天的撤单数）——跨交易日
+    # 自动清零（夜盘 21:00 后归次日，与账本 book_day 同一口径）；""=旧数据未锚定
+    cancel_count_day: str = ""
     sort_key: float = 0  # 自定义排序键（创建追加递增；表格 ↑↓ 与邻位交换）
     slip_a: int = 0  # A 腿（主动）滑点，跳（挂价排队默认不加滑点）
     slip_b: int = 100  # B 腿（被动）滑点，跳（对冲快速成交）

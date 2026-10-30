@@ -76,3 +76,17 @@ def _clamp_entry(entry: dict) -> Optional[str]:
         if entry.get(k, 0) < 0:
             entry[k] = 0.0
     return "、".join(bad) if bad else None
+
+
+def roll_daily_cancel_count(s, now) -> bool:
+    """撤单数按交易日清零（2026-10-31 用户定稿：自记当天的撤单数）。
+
+    归属日 ≠ 当前交易日（夜盘 21:00 后归次日，与账本 book_day 同口径）→
+    cancel_count_a 归零、去重单号清空、锚点刷新；幂等。返回是否有变更。"""
+    day = trading_day_str(now)
+    if getattr(s, "cancel_count_day", "") == day:
+        return False
+    s.cancel_count_day = day
+    s.cancel_count_a = 0
+    s.cancelled_orderids = []
+    return True

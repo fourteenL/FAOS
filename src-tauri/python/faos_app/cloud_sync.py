@@ -128,15 +128,16 @@ class CloudSync:
     @staticmethod
     def _wrap(payload: str) -> str:
         """数组 payload → 云端包装格式（内容+时间戳，2026-10-28 用户定稿：
-        云端/本地比对，时间新者优先）。解析失败原样存（store 产出的 payload
-        恒为合法 JSON，此分支仅防御）。"""
+        云端/本地比对，时间新者优先）。时间戳秒级（与本地 mtime 秒级截断同口径——
+        2026-10-30 实证：微秒尾部会让同一台机的重启总判「云端较新」触发无谓
+        重载）。解析失败原样存（store 产出的 payload 恒为合法 JSON，此分支防御）。"""
         try:
             strategies = json.loads(payload)
         except Exception:
             return payload
         from datetime import datetime
 
-        return json.dumps({"updated_at": datetime.now().isoformat(timespec="microseconds"),
+        return json.dumps({"updated_at": datetime.now().isoformat(timespec="seconds"),
                            "strategies": strategies}, ensure_ascii=False)
 
     def upload_local(self, payload: str) -> bool:

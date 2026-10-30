@@ -434,6 +434,15 @@ class SpreadService:
         s = self._store.get_by_pair(pair) if self._store else None
         if s is None or order.vt_symbol != vt_symbol_of(s.leg_a):
             return  # 只计 A 腿（B 腿对冲撤单不计）
+        # 撤单数按交易日清零（2026-10-31 用户定稿：自记当天的撤单数）——跨日
+        # 第一笔撤单先归零再计（夜盘 21:00 后归次日，与账本结转同口径）
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import roll_daily_cancel_count
+
+        if roll_daily_cancel_count(s, _dt.now()):
+            self._store.update(s)
+            self._push.strategy(s)
         if order.vt_orderid in s.cancelled_orderids:
             return  # 同单重复回报只计一次
         s.cancelled_orderids.append(order.vt_orderid)

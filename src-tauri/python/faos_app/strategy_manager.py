@@ -587,7 +587,7 @@ class StrategyManager:
         重订全部策略两腿行情（本地价差架构订阅是会话态，不重订则触发永不评估——
         2026-10-12 实证：重启后连主力月都『无报价』）。"""
         from datetime import datetime as _dt
-        from faos_app.leg_book import roll_book
+        from faos_app.leg_book import roll_book, roll_daily_cancel_count
 
         all_legs = sorted({f"{s.leg_a}.SHFE" for s in self._store.list()}
                           | {f"{s.leg_b}.SHFE" for s in self._store.list()})
@@ -596,6 +596,8 @@ class StrategyManager:
         for s in self._store.list():
             changed = False
             if roll_book(s, _dt.now()):
+                changed = True
+            if roll_daily_cancel_count(s, _dt.now()):  # 撤单数按交易日清零（2026-10-31）
                 changed = True
             if (s.slip_a, s.slip_b, s.order_type_a, s.order_type_b) == (5, 5, "对手价", "对手价"):
                 s.slip_a, s.slip_b = 0, 100
