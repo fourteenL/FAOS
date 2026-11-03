@@ -40,11 +40,15 @@ class FaosAlgoItem(AlgoItem):
     leg_max_traded = 腿部最大成交量（2026-10-28）：价差口径 traded_volume=两腿
     取小，A 成交 B 未成交时为 0——单腿敞口检测（看门狗重挂/停止告警）必须按
     腿部最大成交判定（10-28 夜盘 #27 A 腿平昨 1 成交、B 腿 300s 未成交被停，
-    traded=0 → 敞口警告没弹、看门狗误当零成交尝试重挂）。"""
+    traded=0 → 敞口警告没弹、看门狗误当零成交尝试重挂）。
+    leg_min_traded = 腿部最小成交量（2026-11-02）：全部成交但腿不齐（A 3/B 2）
+    时价差口径已达 traded，仍需告警敞口。hedge_shortfall = 补拆后仍缺的对冲量。"""
 
     chase_a: int = 0
     chase_b: int = 0
     leg_max_traded: float = 0.0
+    leg_min_traded: float = 0.0
+    hedge_shortfall: float = 0.0
 
 
 class FaosTakerAlgo(SpreadTakerAlgo):
@@ -60,6 +64,7 @@ class FaosTakerAlgo(SpreadTakerAlgo):
         self.extra = extra or {}
         self.leg_sends: dict[str, int] = {}
         self.leg_offset_done: dict[str, dict] = {}  # vt_symbol -> {"td","yd"} 本算法已成交今/昨量
+        self.hedge_shortfall: float = 0.0  # 对冲缺口（补拆后柜台仍无可平的量，敞口口径）
 
     def _slip_for(self, vt_symbol: str) -> int:
         extra = self.extra or {}
@@ -75,9 +80,11 @@ class FaosTakerAlgo(SpreadTakerAlgo):
         base = super().get_item()
         active = self.spread.active_leg.vt_symbol
         passive_total = sum(n for sym, n in self.leg_sends.items() if sym != active)
-        leg_max = max(self.leg_traded.values(), default=0) if self.leg_traded else 0
+        leg_vals = [float(v) for v in self.leg_traded.values()] or [0.0]
         return FaosAlgoItem(**asdict(base), chase_a=self.leg_sends.get(active, 0),
-                            chase_b=passive_total, leg_max_traded=float(leg_max))
+                            chase_b=passive_total,
+                            leg_max_traded=max(leg_vals), leg_min_traded=min(leg_vals),
+                            hedge_shortfall=float(getattr(self, "hedge_shortfall", 0)))
 
     def take_active_leg(self) -> None:
         """主动腿一次报全量（2026-10-20 夜盘实证：基类按盘口量分轮——单份 2 被
@@ -173,19 +180,53 @@ class FaosTakerAlgo(SpreadTakerAlgo):
             td_use = min(td_left, vol - yd_use)
             overflow = vol - yd_use - td_use
             if overflow > 1e-9:
-                # 平仓计划外量不再回落账户级净仓转换（会反手开新仓/吃共享腿
-                # 他策略持仓，2026-10-26 夜盘事故单实证）——不发单留痕，
-                # 缺口由服务层告警+人工经今昨仓管理处理
-                self.write_log(f"平仓计划外量 {overflow:g} 不发单（防净仓转换乱仓）")
+                # 对冲缺口（2026-11-02 夜盘 #29 实证：并发平仓下初始拆分被别的
+                # 策略抢先消耗，B 腿计划 < A 已成交 → 敞口干等 300s）：按柜台
+                # 实时可用补拆——缺口=本算法 A 已成交的对冲欠账，属本策略必平量
+                # （不管柜台那笔仓账本归属记在谁家，实物对冲是本分），先昨后今。
+                fill_yd, fill_td, still = self._counterpart_fill(vt_symbol, direction, overflow)
+                yd_use += fill_yd
+                td_use += fill_td
+                overflow = still
+            if overflow > 1e-9:
+                # 补拆后仍缺（柜台实无可平）→ 先发计划内/补拆量，再立即停止
+                # （不等 300s 看门狗）：CANCELLED → 服务层单腿敞口告警立即弹出
+                self.hedge_shortfall = round(self.hedge_shortfall + overflow, 6)
+                self.write_log(f"对冲缺口 {overflow:g} 手且柜台无可平，发完已有计划后"
+                               f"立即停止算法（敞口请人工核对 {vt_symbol}）")
+                pending_stop = True
+            else:
+                pending_stop = False
             if yd_use > 0:
                 self._send_offset_order(vt_symbol, price, yd_use, direction, Offset.CLOSEYESTERDAY)
             if td_use > 0:
                 self._send_offset_order(vt_symbol, price, td_use, direction, Offset.CLOSETODAY)
+            if pending_stop:
+                self.stop()  # 发单后置 stopped（_send_offset_order 拦 stopped 主动腿）
             return
         # 开仓全显式 OPEN（2026-10-26 用户定稿）：绕过账户级 lock/净仓转换——
         # 上期所 lock 转换会「先平对向昨仓再开」，吃掉共享腿他策略/隔夜持仓；
         # OPEN 原样发柜台=SHFE 双向持仓真锁仓（10-19 开平语义终稿）
         self._send_offset_order(vt_symbol, price, vol, direction, Offset.OPEN)
+
+    def _counterpart_fill(self, vt_symbol: str, direction, need: float):
+        """按柜台实时可用补拆对冲缺口：返回 (补平昨, 补平今, 仍缺)。
+
+        可用=OffsetConverter 该腿**对向方向**的持仓（扣冻结）；不可得（fake/异常）
+        → (0, 0, need)（不补不误停，兼容 fake 测试环境）。"""
+        try:
+            converter = self.algo_engine.main_engine.get_converter("CTP")
+            h = converter.holdings.get(vt_symbol)
+            if h is None:
+                return 0.0, 0.0, need
+            opp = "long" if direction == Direction.SHORT else "short"
+            yd = max(0.0, float(getattr(h, f"{opp}_yd", 0) - getattr(h, f"{opp}_yd_frozen", 0)))
+            td = max(0.0, float(getattr(h, f"{opp}_td", 0) - getattr(h, f"{opp}_td_frozen", 0)))
+        except Exception:
+            return 0.0, 0.0, need
+        yd_use = min(yd, need)
+        td_use = min(td, need - yd_use)
+        return yd_use, td_use, round(need - yd_use - td_use, 6)
 
     def _send_offset_order(self, vt_symbol: str, price: float, volume: float,
                            direction, offset) -> None:

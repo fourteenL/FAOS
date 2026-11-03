@@ -537,10 +537,12 @@ class StrategyManager:
             new_open = spread
             new_close = companion_spread if companion_spread is not None \
                 else getattr(s, close_f)
-        else:  # 平仓单写平价字段（含平仓通道反向单与原生 close_* 动作）
-            new_open = getattr(s, open_f)
-            new_close = spread
-        _validate_price_pair(new_open, new_close, side_zh)
+            # 配对校验只约束开仓配对（2026-10-28 用户需求）；**平仓通道不校验**
+            # （2026-11-02 用户实证：旧仓 97 开、价差跌到 -99 止损平仓被「多开必须
+            # 小于多平」拦死——平仓是既有持仓的退出，止盈止损由用户自主决定；
+            # 填错方向顶多不触发，按持仓 clamp 无敞口风险）
+            _validate_price_pair(new_open, new_close, side_zh)
+        # 平仓单只写平价字段（含平仓通道反向单与原生 close_* 动作）
         if is_close_order and action in (TriggerAction.open_short, TriggerAction.open_long):
             # 平仓通道价格写入对应侧平价字段（2026-10-28 修存量 bug：旧实现按
             # 动作写字段——平空把空平价覆盖进 manual_open_long 多开价列）

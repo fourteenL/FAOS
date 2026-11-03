@@ -241,16 +241,23 @@ class SpreadService:
         return algoid or None
 
     def _position_book(self) -> Optional[dict]:
-        """柜台实际持仓簿：vnpy OffsetConverter 增量持仓优先（与下单转换层同源，
-        成交即时更新，无 OMS 2 秒查询快照竞态——2026-10-26 夜盘「刚成交完读旧值
-        放行事故单」实证）；fake/异常回落 OMS 快照；两者都不可得返回 None。
-        {vt_symbol: {long_td, long_yd, short_td, short_yd}}。"""
+        """柜台实际持仓簿（**可用口径**）：vnpy OffsetConverter 增量持仓优先
+        （与下单转换层同源，成交即时更新，无 OMS 2 秒查询快照竞态——2026-10-26
+        夜盘「刚成交完读旧值放行事故单」实证）；**扣减冻结量**（在途平仓委托
+        锁定的持仓，vnpy calculate_frozen 维护——2026-11-02 夜盘实证：#29 拆分
+        时 #28 在途委托占着共享 ag2612 的量，不扣 frozen 会拆出对冲不了的缺口
+        → 单腿敞口）；fake/异常回落 OMS 快照；两者都不可得返回 None。
+        {vt_symbol: {long_td, long_yd, short_td, short_yd}}（各量 max(0, 可用)）。"""
         try:
             converter = self._ctp.main_engine.get_converter("CTP")
             out = {}
             for vt, h in (converter.holdings or {}).items():
-                out[vt] = {"long_td": float(h.long_td), "long_yd": float(h.long_yd),
-                           "short_td": float(h.short_td), "short_yd": float(h.short_yd)}
+                out[vt] = {
+                    "long_td": max(0.0, float(h.long_td - getattr(h, "long_td_frozen", 0) or 0)),
+                    "long_yd": max(0.0, float(h.long_yd - getattr(h, "long_yd_frozen", 0) or 0)),
+                    "short_td": max(0.0, float(h.short_td - getattr(h, "short_td_frozen", 0) or 0)),
+                    "short_yd": max(0.0, float(h.short_yd - getattr(h, "short_yd_frozen", 0) or 0)),
+                }
             return out
         except Exception:
             pass
@@ -644,11 +651,26 @@ class SpreadService:
         # 时为 0 → 旧条件漏报单腿敞口，10-28 夜盘 #27 实证）
         leg_max = getattr(item, "leg_max_traded", 0) or 0
         if item.status == Status.CANCELLED and max(item.traded_volume, leg_max) > 0:
+            shortfall = getattr(item, "hedge_shortfall", 0) or 0
             self._push.notice(
                 "warn",
                 f"{item.spread_name} 算法停止时已成交 {item.traded_volume:.0f} 份"
-                f"（腿部最大成交 {leg_max:g} 份），"
-                "两腿可能未全部对冲（单腿敞口），请在腿部卡片/无限易核对持仓")
+                f"（腿部最大成交 {leg_max:g} 份"
+                + (f"，对冲缺口 {shortfall:g} 份柜台无可平" if shortfall > 1e-9 else "")
+                + "），两腿可能未全部对冲（单腿敞口），请在腿部卡片/无限易核对持仓")
+        elif item.status == Status.ALLTRADED:
+            # 全部成交但腿不齐（2026-11-02 #29 实证：A 成交 3/B 只对冲 2，价差口径
+            # 已到 traded → 旧逻辑不告警，敞口静默留存）——按腿部最小成交检测；
+            # leg_min 仅 FaosAlgoItem 携带（基类 item 无此字段 → 不检测防误报）
+            leg_min = getattr(item, "leg_min_traded", None)
+            if leg_min is not None:  # None=非 FAOS 快照（测试基类 item）：不检测
+                leg_max_done = max(item.traded_volume, leg_max)
+                if leg_max_done - leg_min > 1e-9:
+                    self._push.notice(
+                        "warn",
+                        f"{item.spread_name} 算法已完成但两腿不齐（最大 {leg_max_done:g} 份/"
+                        f"最小 {leg_min:g} 份，对冲缺口 {leg_max_done - leg_min:g} 份）——"
+                        "存在单腿敞口，请在无限易核对并手动处理")
         if self._monitor is not None:
             self._monitor.on_algo_finished(s.id, item.algoid)
 
