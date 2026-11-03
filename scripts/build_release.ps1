@@ -23,8 +23,10 @@ else { Write-Host "[1/4] 嵌入式 Python 已存在，跳过下载" }
 
 # 2. 依赖装入嵌入式 Python（faos-app 必须非 editable，保证便携）
 Write-Host "[2/4] 安装 Python 依赖 ..."
-& $pyembed\python.exe -m pip install --upgrade pip 2>&1 | Out-Null
-& $pyembed\python.exe -m pip install ./src-tauri vnpy vnpy_ctp vnpy_spreadtrading
+# 不做 pip 自升级（2026-11-02 实证：升级输出「scripts not on PATH」WARNING 在
+# $ErrorActionPreference=Stop 下被 PS5.1 当 NativeCommandError 中断构建；
+# pyembed 内置 pip 足够），--disable-pip-version-check 压制同类告警
+& $pyembed\python.exe -m pip install --disable-pip-version-check ./src-tauri vnpy vnpy_ctp vnpy_spreadtrading
 if ($LASTEXITCODE -ne 0) { throw "pip install 失败" }
 
 # 2.5 生成发行配置（剥离账号/密码，只保留服务器地址等非账号信息）
