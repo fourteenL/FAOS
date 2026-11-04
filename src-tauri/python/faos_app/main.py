@@ -154,8 +154,12 @@ def _on_ctp_ready(state, ctp) -> None:
     # 云端同步（2026-10-28 用户定稿：内容+时间最新者优先）——云端与本地比对：
     # 云端较新 → 覆盖本地；本机较新 → 上传覆盖云端；本地有云端无 → 上传作初始基线。
     # 覆盖必须在 clamp/reconcile 之前。两台机时钟差会影响判断，日志打印两侧时间。
+    # **仅 CTP 首次就绪执行**（2026-11-04 用户实证：电脑休眠断连后重连会重放
+    # on_ready——_ready_fired 重置——云端覆盖+clamp 重跑把 #32 au 持仓清掉；
+    # 重连时本地已是最新状态，云端同步无意义且危险）
     cloud = getattr(state, "cloud_sync", None)
-    if cloud is not None and cloud.enabled:
+    if cloud is not None and cloud.enabled and not getattr(state, "_cloud_synced", False):
+        state._cloud_synced = True  # 首跑标记：断连重连的后续就绪不再同步
         try:
             cloud.set_account(state.settings.ctp.用户名)
             cloud_data = cloud.pull()

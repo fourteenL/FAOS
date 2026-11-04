@@ -48,8 +48,10 @@ def _validate_price_pair(open_price: float, close_price: float, side_zh: str) ->
     """开平价差配对校验（2026-10-28 用户需求）：多开 < 多平、空开 > 空平——
     开平方向价差不满足时平仓必亏（低价开高价平/高价开低价平才有利润）。
     任一侧未设置（0）或为哨兵价（|价|≥999 立即触发用）→ 跳过。"""
-    if not open_price or not close_price:  # 未设置（None/0）→ 无配对可校验
+    if open_price is None or close_price is None:  # 未设置（None）→ 无配对可校验
         return
+    # 0 是合法价差值（2026-11-03 用户实证：空开 0/空平 22 曾因 not 0 被当未设置
+    # 跳过校验放行——0 必须参与比较：0 > 22 不成立 → 拒）
     if abs(open_price) >= _SENTINEL_ABS or abs(close_price) >= _SENTINEL_ABS:
         return
     if side_zh == "做多" and open_price >= close_price:
@@ -643,7 +645,13 @@ class StrategyManager:
         记账方向 bug（平仓被记成反向新增）会在 strategies.json 留下虚拟份数：
         策略声明某腿某方向份数 > 柜台该合约该方向总持仓 = 物理上不可能。此处只
         向下裁剪这类不可能的声明（只减不增、绝不改正常持仓），柜台无持仓数据
-        （未连接/未加载）时不动——避免把正常持仓裁成 0。返回修正条数。"""
+        （未连接/未加载）时不动——避免把正常持仓裁成 0。返回修正条数。
+
+        2026-11-04 用户实证（休眠重连后 au 持仓消失）：重连就绪时持仓查询往往
+        只到部分合约（book 非空但缺 au 行）——缺行曾被当 0 仓把 #32 au 账本裁
+        零。修：**柜台 book 缺该腿的行 = 数据未知，该腿不裁**（CTP 查询对零仓
+        也可能不返回行，缺行无法区分「零仓」与「未查到」；误裁真实仓远比留下
+        待 reconcile 告警的虚拟仓危险）。"""
         from faos_app.leg_ops import account_position_book
         from faos_app.spread_service import vt_symbol_of
 
@@ -656,14 +664,21 @@ class StrategyManager:
         fixes = []
         for s in self._store.list():
             changed = False
-            a = book.get(vt_symbol_of(s.leg_a)) or {}
-            b = book.get(vt_symbol_of(s.leg_b)) or {}
+            a_row = book.get(vt_symbol_of(s.leg_a))
+            b_row = book.get(vt_symbol_of(s.leg_b))
             tot = lambda row, d: row.get(f"{d}_today", 0) + row.get(f"{d}_yd", 0)
-            # 价差份的物理上限：多头价差需两腿都「多」、空头价差需两腿都「空」（A/B 取小）
+            # 价差份的物理上限：多头价差需两腿都「多」、空头价差需两腿都「空」（A/B 取小）；
+            # 任一腿在柜台 book 缺行（数据未知）→ 该方向 cap 视为未知，不裁
+            long_cap = None if (a_row is None or b_row is None) \
+                else min(tot(a_row, "long"), tot(b_row, "long"))
+            short_cap = None if (a_row is None or b_row is None) \
+                else min(tot(a_row, "short"), tot(b_row, "short"))
             for field, cap, label in (
-                ("held_long_units", min(tot(a, "long"), tot(b, "long")), "多"),
-                ("held_short_units", min(tot(a, "short"), tot(b, "short")), "空"),
+                ("held_long_units", long_cap, "多"),
+                ("held_short_units", short_cap, "空"),
             ):
+                if cap is None:
+                    continue  # 柜台缺行：数据未知不裁（防误裁真实持仓）
                 have = getattr(s, field) or 0
                 if have > cap + 1e-9:
                     setattr(s, field, float(cap))
