@@ -151,15 +151,16 @@ def _on_ctp_ready(state, ctp) -> None:
     """CTP 就绪（合约加载完成）：云端策略同步 + 刷新合约种子 + 重订行情（兜底）+
     清理上一柜台会话残留挂单（同账号异地登录/异常退出遗留）+ 持仓校正。"""
     manager = state.manager
-    # 云端同步（2026-10-28 用户定稿：内容+时间最新者优先）——云端与本地比对：
-    # 云端较新 → 覆盖本地；本机较新 → 上传覆盖云端；本地有云端无 → 上传作初始基线。
-    # 覆盖必须在 clamp/reconcile 之前。两台机时钟差会影响判断，日志打印两侧时间。
-    # **仅 CTP 首次就绪执行**（2026-11-04 用户实证：电脑休眠断连后重连会重放
-    # on_ready——_ready_fired 重置——云端覆盖+clamp 重跑把 #32 au 持仓清掉；
-    # 重连时本地已是最新状态，云端同步无意义且危险）
+    # 云端同步（2026-11-06 用户定稿简化）：**仅登录后 CTP 首次就绪做一次完整比对**
+    # （时间新者优先覆盖/上传基线），**之后只备份上传（落盘双写 push_async），
+    # 不再与本地做任何验证/覆盖**——2026-11-05 用户实证「填的数据突然被改」：
+    # 覆盖方向无论云赢还是本地赢，恢复旧数据/回写时序都会造成数据跳变感；
+    # 单机日常使用覆盖没有收益，纯备份最稳。换机接管依赖首就绪那一次比对。
+    # 2026-11-04 附加：断连重连会重放 on_ready（_ready_fired 重置）——
+    # state._cloud_synced 首跑标记保证重连也不再比对。
     cloud = getattr(state, "cloud_sync", None)
     if cloud is not None and cloud.enabled and not getattr(state, "_cloud_synced", False):
-        state._cloud_synced = True  # 首跑标记：断连重连的后续就绪不再同步
+        state._cloud_synced = True  # 首跑标记：断连重连的后续就绪不再比对
         try:
             cloud.set_account(state.settings.ctp.用户名)
             cloud_data = cloud.pull()
