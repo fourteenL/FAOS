@@ -568,10 +568,14 @@ class SpreadService:
         d = asdict(item)
         d["direction"] = getattr(item.direction, "value", str(item.direction))
         d["status"] = getattr(item.status, "value", str(item.status))
-        # 触发价（2026-11-07：差价信息卡的滑点基准）——rearm 元组第 3 位=trigger.spread；
-        # 完成帧时 rearm 尚未 pop（pop 在 push 之后），运行帧/完成帧都能取到
+        # 触发价（2026-11-07：差价信息卡的滑点基准）+ 动作/通道（2026-11-07：
+        # 成交列表的方向文案「做多/做空（平仓）」）——rearm/action/close_mark
+        # 均在 push 之后才 pop，运行帧/完成帧都能取到
         _r = self._algo_rearm.get(item.algoid)
         d["trigger_price"] = _r[2] if _r else None
+        d["action"] = self._algo_action.get(item.algoid).value \
+            if self._algo_action.get(item.algoid) else None
+        d["is_close"] = bool(self._algo_close_mark.get(item.algoid))
         self._push.algo(d)
         if item.status not in _FINISHED_STATUS:
             return

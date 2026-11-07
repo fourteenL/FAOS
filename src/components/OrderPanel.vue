@@ -8,40 +8,31 @@ const form = reactive({ open_short: null, close_short: null, open_long: null, cl
 
 const s = computed(() => store.selected);
 
-// 最近成交信息（2026-11-07 用户需求：差价信息卡替代 A/B 腿模块）——
-// 数据源=py://algo 快照（每帧含 traded_price；后端补 trigger_price 供滑点）
-const lastAlgo = computed(() =>
-  store.algos.find((a) => a.spread_name === s.value?.pair) || null);
-const lastFillText = computed(() => {
-  const a = lastAlgo.value;
-  if (!a || !a.traded_price) return "--";
-  return Number(a.traded_price).toFixed(precision.value);
-});
-// 滑点=成交均价 − 触发价；方向语义：做多有利为负、做空有利为正
-const slip = computed(() => {
-  const a = lastAlgo.value;
-  if (!a || !a.traded_price || a.trigger_price == null) return null;
-  const diff = Number(a.traded_price) - Number(a.trigger_price);
-  if (Math.abs(diff) < 1e-9) return 0;
-  const favorable = a.direction === "LONG" ? diff < 0 : diff > 0;
-  return { diff, favorable };
-});
-const slipText = computed(() => {
-  const v = slip.value;
-  if (v === null) return "--";
-  if (v === 0) return "0（无）";
-  return `${v.diff > 0 ? "+" : ""}${v.diff.toFixed(precision.value)}（${v.favorable ? "有利" : "不利"}）`;
-});
-const slipCls = computed(() => {
-  const v = slip.value;
-  if (v === null || v === 0) return "";
-  return v.favorable ? "slip-good" : "slip-bad";
-});
-const slipTitle = computed(() => {
-  const a = lastAlgo.value;
-  if (!a || a.trigger_price == null) return "";
-  return `成交均价 ${a.traded_price} − 触发价 ${a.trigger_price}（做多有利=负、做空有利=正）`;
-});
+// 成交记录列表（2026-11-07 用户需求：差价信息改列表，多仓多次开平各自看滑点）——
+// 数据源=py://algo 快照（后端补 trigger_price/action/is_close）；只列有成交的，
+// 最新在上（store.algos 最新在前，取前 20 条）。滑点=成交均价−触发价：做多有利为负、做空有利为正
+const fills = computed(() =>
+  store.algos
+    .filter((a) => a.spread_name === s.value?.pair && a.traded_price > 0)
+    .slice(0, 20)
+    .map((a) => {
+      let slip = null;
+      if (a.trigger_price != null) {
+        const diff = Number(a.traded_price) - Number(a.trigger_price);
+        if (Math.abs(diff) < 1e-9) {
+          slip = { text: "0（无）", cls: "" };
+        } else {
+          const favorable = a.direction === "LONG" ? diff < 0 : diff > 0;
+          slip = {
+            text: `${diff > 0 ? "+" : ""}${diff.toFixed(precision.value)}（${favorable ? "有利" : "不利"}）`,
+            cls: favorable ? "slip-good" : "slip-bad",
+          };
+        }
+      }
+      return { ...a, slip,
+        slipTitle: a.trigger_price != null
+          ? `成交均价 ${a.traded_price} − 触发价 ${a.trigger_price}（做多有利=负、做空有利=正）` : "" };
+    }));
 
 // 品种最小变动价位 → 输入框步进/精度
 const tick = computed(() => (s.value ? store.tickOf(s.value) : 1));
@@ -321,16 +312,14 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
     </div>
 
     <div class="spread-info">
-      <div class="sec-title">差价信息</div>
-      <div class="info-grid">
-        <span class="k">实际差价（空开）</span>
-        <span class="v" :class="{ off: !cur?.live }" title="当前可卖出的价差（做空触发参考）">{{ fmtLive(cur?.short_open) }}</span>
-        <span class="k">实际差价（多开）</span>
-        <span class="v" :class="{ off: !cur?.live }" title="当前可买入的价差（做多触发参考）">{{ fmtLive(cur?.long_open) }}</span>
-        <span class="k">最近成交差价</span>
-        <span class="v">{{ lastFillText }}</span>
-        <span class="k">滑点</span>
-        <span class="v" :class="slipCls" :title="slipTitle">{{ slipText }}</span>
+      <div class="sec-title">成交记录（差价 / 滑点）</div>
+      <div v-if="!fills.length" class="muted">暂无成交</div>
+      <div v-for="f in fills" :key="f.algoid + f.status" class="fill-row">
+        <span class="f-action" :class="f.action === 'open_long' ? 'dir-long' : 'dir-short'">
+          {{ ACTION_ZH[f.action] || "价差" }}{{ f.is_close ? "（平仓）" : "" }} {{ Number(f.traded_volume).toFixed(0) }} 份
+        </span>
+        <span class="f-fill" title="成交均价（差价口径）">{{ f.traded_price != null ? Number(f.traded_price).toFixed(precision) : "--" }}</span>
+        <span class="f-slip" :class="f.slip == null ? '' : f.slip.cls" :title="f.slipTitle">{{ f.slip == null ? "--" : f.slip.text }}</span>
       </div>
     </div>
   </div>
@@ -355,10 +344,11 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
 .sec-title { font-size: 12px; color: #999; margin-bottom: 4px; }
 .row { display: flex; justify-content: space-between; font-size: 13px; line-height: 1.9; }
 .spread-info { margin-top: 10px; border: 1px solid #f0f0f0; border-radius: 6px; padding: 8px; }
-.info-grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px 10px; align-items: center; font-size: 12px; }
-.info-grid .k { color: #888; }
-.info-grid .v { font-weight: 600; }
-.info-grid .v.off { color: #bbb; font-weight: 400; }
+.fill-row { display: flex; gap: 10px; align-items: center; font-size: 12px; padding: 2px 0; }
+.fill-row .f-action { min-width: 130px; font-weight: 600; }
+.fill-row .f-action.dir-long { color: #389e0d; }
+.fill-row .f-action.dir-short { color: #cf1322; }
+.fill-row .f-fill { font-weight: 600; min-width: 70px; }
 .slip-good { color: #389e0d; }
 .slip-bad { color: #cf1322; }
 </style>
