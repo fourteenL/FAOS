@@ -69,13 +69,14 @@ function cancel() {
 </script>
 
 <template>
-  <div v-if="visible" class="ds-mask" @click.self="cancel">
-    <div class="ds-card" :ref="setRoot">
-      <div class="ds-head">
+  <div v-if="visible" class="fpanel" @click.self="cancel">
+    <div class="fpanel-card" :ref="setRoot">
+      <div class="fpanel-head">
         <span>自定义排序（拖动调整，保存后生效）</span>
-        <a class="ds-close" @click="cancel">×</a>
+        <a class="close" @click="cancel">×</a>
       </div>
-      <div class="ds-list">
+      <div class="fpanel-body">
+        <div class="ds-list">
         <div v-for="(it, i) in list" :key="it.id" class="ds-item"
              :class="{ dragging: draggingKey === it.id }"
              @mousedown="onItemDown(it, $event)">
@@ -85,7 +86,8 @@ function cancel() {
           <span class="ds-grip">⠿</span>
         </div>
       </div>
-      <div class="ds-foot">
+      </div>
+      <div class="fbtns">
         <a-button size="small" @click="cancel">取消</a-button>
         <a-button size="small" type="primary" @click="save">保存顺序</a-button>
       </div>
@@ -94,13 +96,20 @@ function cancel() {
 </template>
 
 <style scoped>
-.ds-mask { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45);
-  display: flex; align-items: center; justify-content: center; }
-.ds-card { width: 360px; max-height: 70vh; display: flex; flex-direction: column;
-  background: #fff; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 12px 14px; }
-.ds-head { display: flex; justify-content: space-between; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
-.ds-close { color: #999; cursor: pointer; font-size: 16px; }
-.ds-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; min-height: 120px; }
+/* 与其余顶栏弹出框同风格（fpanel 440px/顶部对齐/标题底分隔线/按钮区分隔线）*/
+.fpanel { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45);
+  display: flex; align-items: flex-start; justify-content: center; padding-top: 56px; }
+.fpanel-card { width: 440px; max-height: 70vh; overflow: hidden;
+  background: #fff; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 12px 14px;
+  display: flex; flex-direction: column; }
+.fpanel-head { display: flex; justify-content: space-between; font-weight: 600; font-size: 14px;
+  margin-bottom: 8px; flex-shrink: 0; padding-bottom: 8px; border-bottom: 1px solid #f0f0f0; }
+.close { font-size: 18px; color: #999; line-height: 1; }
+.fpanel-body { overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.fbtns { display: flex; gap: 8px; justify-content: flex-end;
+  flex-shrink: 0; padding-top: 10px; border-top: 1px solid #f0f0f0; }
+/* 拖动行（调序特有） */
+.ds-list { display: flex; flex-direction: column; gap: 4px; }
 .ds-item { display: flex; gap: 10px; align-items: center; padding: 4px 8px; border: 1px solid #f0f0f0;
   border-radius: 6px; font-size: 13px; cursor: grab; user-select: none; background: #fff; }
 .ds-item:active { cursor: grabbing; }
@@ -109,5 +118,5 @@ function cancel() {
 .ds-pair { flex: 1; }
 .ds-dir { color: #999; font-size: 12px; }
 .ds-grip { color: #bbb; }
-.ds-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.muted { color: #999; font-size: 12px; }
 </style>
