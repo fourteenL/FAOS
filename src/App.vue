@@ -159,5 +159,10 @@ main.expanding, .ant-layout.expanding {
 }
 .left-pane { flex: 0 0 46%; overflow: auto; border-right: 1px solid #f0f0f0; }
 .right-pane { flex: 1 1 auto; overflow: auto; }
-.pane-title { font-weight: 600; padding: 8px; background: #fafafa; border-bottom: 1px solid #f0f0f0; }
+/* 标题吸顶（2026-11-07 用户需求）：滚动内容时区域标题固定 */
+.pane-title {
+  font-weight: 600; padding: 8px; background: #fafafa;
+  border-bottom: 1px solid #f0f0f0;
+  position: sticky; top: 0; z-index: 5;
+}
 </style>
