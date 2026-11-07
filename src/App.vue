@@ -127,12 +127,16 @@ watchNotices();
         <template #bottom>
           <div class="left-pane">
             <div class="pane-title">策略管理</div>
-            <StrategyAdmin />
+            <div class="pane-scroll">
+              <StrategyAdmin />
+            </div>
           </div>
           <div class="right-pane">
             <template v-if="store.selected">
               <div class="pane-title">策略 #{{ store.selected.id }} {{ store.selected.pair }}</div>
-              <OrderPanel />
+              <div class="pane-scroll">
+                <OrderPanel />
+              </div>
             </template>
             <div v-else style="padding: 16px; color: #999">点击上方表格或左侧策略选择一个策略</div>
           </div>
@@ -157,12 +161,16 @@ main.expanding, .ant-layout.expanding {
   from { transform: scaleY(0); opacity: .3; }
   to { transform: scaleY(1); opacity: 1; }
 }
-.left-pane { flex: 0 0 46%; overflow: auto; border-right: 1px solid #f0f0f0; }
-.right-pane { flex: 1 1 auto; overflow: auto; }
-/* 标题吸顶（2026-11-07 用户需求）：滚动内容时区域标题固定 */
+.left-pane {
+  flex: 0 0 46%; display: flex; flex-direction: column;
+  overflow: hidden; border-right: 1px solid #f0f0f0;
+}
+.right-pane { flex: 1 1 auto; display: flex; flex-direction: column; overflow: hidden; }
+/* 标题固定（2026-11-07 二改）：flex 分层——标题脱离滚动流（sticky 在临界滚动位
+   子像素振荡抖动，11-07 用户实证），只有内容区独立滚动 */
 .pane-title {
   font-weight: 600; padding: 8px; background: #fafafa;
-  border-bottom: 1px solid #f0f0f0;
-  position: sticky; top: 0; z-index: 5;
+  border-bottom: 1px solid #f0f0f0; flex: 0 0 auto;
 }
+.pane-scroll { flex: 1 1 auto; overflow: auto; min-height: 0; }
 </style>
