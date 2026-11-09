@@ -1,5 +1,5 @@
 {
- "updated_at": "2026-10-28",
+ "updated_at": "2026-11-08",
  "products": {
   "ad": {
    "contracts": [
@@ -33,7 +33,7 @@
     "ag2709.SHFE",
     "ag2710.SHFE"
    ],
-   "dominant": "ag2612"
+   "dominant": "ag2702"
   },
   "al": {
    "contracts": [
@@ -139,7 +139,6 @@
   },
   "fu": {
    "contracts": [
-    "fu2611.SHFE",
     "fu2612.SHFE",
     "fu2701.SHFE",
     "fu2702.SHFE",
@@ -150,7 +149,8 @@
     "fu2707.SHFE",
     "fu2708.SHFE",
     "fu2709.SHFE",
-    "fu2710.SHFE"
+    "fu2710.SHFE",
+    "fu2711.SHFE"
    ],
    "dominant": "fu2612"
   },
