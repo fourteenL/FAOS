@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from "vue";
-import { message, notification } from "ant-design-vue";
+import { message, Modal, notification } from "ant-design-vue";
 import { useAppStore } from "./stores/app.js";
 import StatusBanner from "./components/StatusBanner.vue";
 import MarketTable from "./components/MarketTable.vue";
@@ -56,9 +56,40 @@ async function doStopAll() {
   }
 }
 
+// 登录中关闭窗口二次确认（2026-11-09 用户需求）：11-09 实证用户在 SimNow 拥堵期
+// 1~2 分钟没连上就退出重开，越退越难连（会话残留）。拦截关闭请求弹确认——
+// 注册 onCloseRequested 后默认行为=handler 未 preventDefault 则自动 destroy
+// （Tauri 2 JS API 语义），故不拦截时直接 return 即正常关闭
+let windowDestroying = false;
+async function interceptCloseWhileLoggingIn() {
+  try {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().onCloseRequested(async (event) => {
+      if (windowDestroying) return;
+      const IN_PROGRESS = ["connected", "logining", "reconnecting"];
+      if (!IN_PROGRESS.includes(store.ctpState)) return; // 非登录中：正常关闭
+      event.preventDefault();
+      const s = store.ctpWaitStart ? Math.floor((Date.now() - store.ctpWaitStart) / 1000) : 0;
+      const waited = s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+      Modal.confirm({
+        title: `正在登录柜台（已等待 ${waited}）`,
+        content: "SimNow 前置拥堵时登录需数分钟，属正常现象，程序会自动重连（最多 3 次）。"
+          + "频繁退出重开会留下会话残留，会越退越难连上——建议耐心等待。确定仍要退出吗？",
+        okText: "仍要退出",
+        cancelText: "继续等待",
+        onOk: async () => {
+          windowDestroying = true;
+          try { await getCurrentWindow().destroy(); } catch (e) { /* 关闭失败忽略 */ }
+        },
+      });
+    });
+  } catch (e) { /* 拦截注册失败（非 tauri 环境）不影响关闭 */ }
+}
+
 onMounted(async () => {
   applyAppTitle(); // 窗口标题带版本号（如 FAOS 差价套利 v0.1.0-beta.6）
   setLoginWindowSize(); // 登录页=小窗（登录成功切主尺寸）
+  interceptCloseWhileLoggingIn();
   try {
     await store.init(); // 状态/事件绑定先行（登录页也需要连接状态）
   } catch (e) {

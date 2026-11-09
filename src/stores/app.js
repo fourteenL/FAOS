@@ -34,6 +34,7 @@ export const useAppStore = defineStore("app", {
     accountPositions: {},  // vt_symbol -> { long_today,long_yd,short_today,short_yd }（柜台真实，含双向；持仓 tooltip 用）
     ctpState: "disconnected",
     ctpStep: "",  // 连接进度步骤（后端关键日志映射）
+    ctpWaitStart: 0,  // 本轮连接等待起点（ms；2026-11-09 登录等待时长显示用）
     selectedId: null,
     products: [],
     productFilter: null,
@@ -90,9 +91,18 @@ export const useAppStore = defineStore("app", {
       });
       listenPy("conn-state", (p) => {
         if (p.kind === "ctp") {
+          const IN_PROGRESS = ["connected", "logining", "reconnecting"];
+          const prev = this.ctpState;
           this.ctpState = p.state;
           this.ctpStep = p.msg || "";  // 进度步骤（就绪/断开时清空由后端控制）
           if (p.state === "disconnected") this.ctpStep = "";
+          // 等待起点（2026-11-09）：进入连接中/登录中/重连中即计时（期间状态切换
+          // 不重置），就绪/断开清零——登录等待时长显示/退出提醒用
+          if (p.state === "ready" || p.state === "disconnected" || p.state === "error") {
+            this.ctpWaitStart = 0;
+          } else if (IN_PROGRESS.includes(p.state) && !IN_PROGRESS.includes(prev)) {
+            this.ctpWaitStart = Date.now();
+          }
         }
       });
       listenPy("order", (p) => {
@@ -194,6 +204,7 @@ export const useAppStore = defineStore("app", {
     async connectCtp() {
       await call("connect_ctp", {});
       this.ctpState = "logining";
+      if (!this.ctpWaitStart) this.ctpWaitStart = Date.now();
     },
   },
 });
