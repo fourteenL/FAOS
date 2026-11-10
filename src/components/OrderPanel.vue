@@ -315,10 +315,12 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
       <div class="sec-title">成交记录（差价 / 滑点）</div>
       <div v-if="!fills.length" class="muted">暂无成交</div>
       <div v-for="f in fills" :key="f.algoid + f.status" class="fill-row">
+        <span class="f-time">{{ f.start_time || "--" }}</span>
         <span class="f-action" :class="f.action === 'open_long' ? 'dir-long' : 'dir-short'">
           {{ ACTION_ZH[f.action] || "价差" }}{{ f.is_close ? "（平仓）" : "" }} {{ Number(f.traded_volume).toFixed(0) }} 份
         </span>
-        <span class="f-fill" title="成交均价（差价口径）">{{ f.traded_price != null ? Number(f.traded_price).toFixed(precision) : "--" }}</span>
+        <span class="f-cell" title="开仓价（触发差价）">{{ f.trigger_price != null ? Number(f.trigger_price).toFixed(precision) : "--" }}</span>
+        <span class="f-cell f-fill" title="实际成交均价（差价口径）">{{ f.traded_price != null ? Number(f.traded_price).toFixed(precision) : "--" }}</span>
         <span class="f-slip" :class="f.slip == null ? '' : f.slip.cls" :title="f.slipTitle">{{ f.slip == null ? "--" : f.slip.text }}</span>
       </div>
     </div>
@@ -344,11 +346,13 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
 .sec-title { font-size: 12px; color: #999; margin-bottom: 4px; }
 .row { display: flex; justify-content: space-between; font-size: 13px; line-height: 1.9; }
 .spread-info { margin-top: 10px; border: 1px solid #f0f0f0; border-radius: 6px; padding: 8px; }
-.fill-row { display: flex; gap: 10px; align-items: center; font-size: 12px; padding: 2px 0; }
-.fill-row .f-action { min-width: 130px; font-weight: 600; }
+.fill-row { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.fill-row .f-time { color: #888; min-width: 56px; }
+.fill-row .f-action { min-width: 118px; font-weight: 600; }
 .fill-row .f-action.dir-long { color: #389e0d; }
 .fill-row .f-action.dir-short { color: #cf1322; }
-.fill-row .f-fill { font-weight: 600; min-width: 70px; }
+.fill-row .f-cell { color: #666; min-width: 56px; }
+.fill-row .f-fill { font-weight: 600; min-width: 56px; }
 .slip-good { color: #389e0d; }
 .slip-bad { color: #cf1322; }
 </style>

@@ -48,6 +48,7 @@ class SpreadService:
         self._portal = portal
         self._spreads: dict[str, SpreadData] = {}
         self._algo_started: dict[str, float] = {}  # I8 看门狗: algoid -> 启动时刻
+        self._algo_walltime: dict[str, str] = {}  # algoid -> 开仓时间 HH:MM:SS（快照展示）
         self._strategy_stopper = None  # 触限急停回调（main 注入 manager.stop）
         self._cap_halted: set = set()  # 已触限急停的策略（新算法启动成功后复位）
         self._algo_direction: dict[str, object] = {}  # algoid -> Direction（方向停止用）
@@ -229,6 +230,7 @@ class SpreadService:
         )
         if algoid:
             self._algo_started[algoid] = _time.monotonic()
+            self._algo_walltime[algoid] = _time.strftime("%H:%M:%S")  # 开仓时间（成交记录列表展示）
             self._algo_direction[algoid] = _ACTION_DIRECTION[trigger.action]
             self._algo_action[algoid] = trigger.action
             self._cap_halted.discard(strategy.id)  # 上限调大后恢复交易：急停标记复位
@@ -573,6 +575,7 @@ class SpreadService:
         # 均在 push 之后才 pop，运行帧/完成帧都能取到
         _r = self._algo_rearm.get(item.algoid)
         d["trigger_price"] = _r[2] if _r else None
+        d["start_time"] = self._algo_walltime.get(item.algoid)
         d["action"] = self._algo_action.get(item.algoid).value \
             if self._algo_action.get(item.algoid) else None
         d["is_close"] = bool(self._algo_close_mark.get(item.algoid))

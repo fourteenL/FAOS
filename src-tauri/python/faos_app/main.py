@@ -214,10 +214,22 @@ def _on_ctp_ready(state, ctp) -> None:
             state.spread_service.mark_stopping_orders()
         cleaned = ctp.cancel_all_active_orders()
         if cleaned:
-            log(f"FAOS_STALE_ORDERS_CLEANED {cleaned}")
+            # 残留单里若有平仓委托：它可能在断线/离线期间已成交（账本离线无记录）
+            # ——2026-11-10 用户实证「au2710 少一手空」：隔夜残留平仓单成交后柜台
+            # 少 1 手，启动 clamp 账本对齐。点名提醒核对持仓。
+            try:
+                close_n = sum(1 for o in ctp.get_all_active_orders()
+                              if getattr(o, "offset", None) is not None
+                              and "平" in str(getattr(o.offset, "value", "")))
+            except Exception:
+                close_n = None
+            log(f"FAOS_STALE_ORDERS_CLEANED {cleaned}"
+                + (f"（含平仓委托 {close_n} 笔）" if close_n else ""))
             manager.push.notice(
                 "warn", f"已清理上一柜台会话的残留挂单 {cleaned} 笔"
-                "（同账号异地登录/上次异常退出的遗留；后登录会话为准）")
+                "（同账号异地登录/上次异常退出的遗留；后登录会话为准）"
+                + (f"，其中平仓委托 {close_n} 笔——若在断线期间已成交，"
+                   "账本将无法记录，请与无限易核对持仓" if close_n else ""))
     except Exception as e:
         log(f"FAOS_STALE_ORDERS_CLEAN_FAIL {e}")
     manager.reconcile_holdings(ctp)
