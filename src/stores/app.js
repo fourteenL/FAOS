@@ -32,6 +32,7 @@ export const useAppStore = defineStore("app", {
     notices: [],
     spreadQuotes: {},  // pair -> { short_open, long_open, live, stale_a, stale_b }（本地合成，填价参考+停滞显示）
     accountPositions: {},  // vt_symbol -> { long_today,long_yd,short_today,short_yd }（柜台真实，含双向；持仓 tooltip 用）
+    unreadNoticeCount: 0,  // 未读通知数（铃铛徽标；由 NoticeBell 维护或 watch）
     ctpState: "disconnected",
     ctpStep: "",  // 连接进度步骤（后端关键日志映射）
     ctpWaitStart: 0,  // 本轮连接等待起点（ms；2026-11-09 登录等待时长显示用）
@@ -83,8 +84,10 @@ export const useAppStore = defineStore("app", {
         if (this.selectedId === p.id) this.selectedId = null;
       });
       listenPy("notice", (p) => {
-        this.notices.push({ ...p, ts: Date.now() });
-        if (this.notices.length > 50) this.notices.shift();
+        // 消息缓存（2026-11-11 用户需求）：暂存本次会话全部通知（铃铛查看），
+        // read=false 待用户点击已读才移除；上限 500 防极端会话无限增长
+        this.notices.push({ ...p, ts: Date.now(), read: false });
+        if (this.notices.length > 500) this.notices.shift();
       });
       listenPy("spread", (p) => {  // 本地合成实时价差（0.5s 节流推送；停滞推 live:false）
         this.spreadQuotes[p.pair] = p;
@@ -201,6 +204,12 @@ export const useAppStore = defineStore("app", {
     },
     async getLoginState() {
       return call("get_login_state", {});
+    },
+    markNoticeRead(ts) {
+      this.notices = this.notices.filter((n) => n.ts !== ts);  // 点击已读=移除
+    },
+    markAllNoticesRead() {
+      this.notices = [];
     },
     async connectCtp() {
       await call("connect_ctp", {});

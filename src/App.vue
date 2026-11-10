@@ -8,6 +8,7 @@ import StrategyAdmin from "./components/StrategyAdmin.vue";
 import SubscriptionDrawer from "./components/SubscriptionDrawer.vue";
 import TriggerList from "./components/TriggerList.vue";
 import AccountPositions from "./components/AccountPositions.vue";
+import NoticeBell from "./components/NoticeBell.vue";
 import SplitLayout from "./components/SplitLayout.vue";
 import OrderPanel from "./components/OrderPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
@@ -134,6 +135,7 @@ watchNotices();
     <a-layout-header style="height: auto; padding: 0; background: #fff; color: #333">
       <StatusBanner>
         <template #actions>
+          <NoticeBell />
           <a-popconfirm title="停止全部策略？（撤所有触发单+停所有算法，持仓保留）" @confirm="doStopAll">
             <a-button size="small" danger>全部停止</a-button>
           </a-popconfirm>
