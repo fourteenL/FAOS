@@ -151,36 +151,31 @@ def _on_ctp_ready(state, ctp) -> None:
     """CTP 就绪（合约加载完成）：云端策略同步 + 刷新合约种子 + 重订行情（兜底）+
     清理上一柜台会话残留挂单（同账号异地登录/异常退出遗留）+ 持仓校正。"""
     manager = state.manager
-    # 云端同步（2026-11-06 用户定稿简化）：**仅登录后 CTP 首次就绪做一次完整比对**
-    # （时间新者优先覆盖/上传基线），**之后只备份上传（落盘双写 push_async），
-    # 不再与本地做任何验证/覆盖**——2026-11-05 用户实证「填的数据突然被改」：
-    # 覆盖方向无论云赢还是本地赢，恢复旧数据/回写时序都会造成数据跳变感；
-    # 单机日常使用覆盖没有收益，纯备份最稳。换机接管依赖首就绪那一次比对。
-    # 2026-11-04 附加：断连重连会重放 on_ready（_ready_fired 重置）——
-    # state._cloud_synced 首跑标记保证重连也不再比对。
+    # 云端同步（2026-11-11 定稿：**仅登录后 CTP 首次就绪做一次完整比对**，
+    # 之后只备份上传不再验证/覆盖——2026-11-05「数据突然被改」）。
+    # 比对方向改**锚点判定**（2026-11-11 用户实证「两机订阅不一样」：秒级时间戳
+    # 恒输给亚秒 mtime → 每次登录都本地赢 → 跨机接管失效互相覆盖）——本机记
+    # 「上次与云端同步时的锚点」，云端时间戳==锚点 → 本机改动上传；!=（被别机
+    # 更新过）→ 云端覆盖本地；本机从未同步过（新机）→ 云端接管。摆脱时钟差。
+    # 2026-11-04 附加：断连重连会重放 on_ready——_cloud_synced 首跑标记保证
+    # 重连也不再比对。
     cloud = getattr(state, "cloud_sync", None)
     if cloud is not None and cloud.enabled and not getattr(state, "_cloud_synced", False):
         state._cloud_synced = True  # 首跑标记：断连重连的后续就绪不再比对
         try:
             cloud.set_account(state.settings.ctp.用户名)
             cloud_data = cloud.pull()
-            from datetime import datetime as _dt2
-            from pathlib import Path as _Path
 
             from faos_app.cloud_sync import decide_sync
 
-            local_path = manager.store.path or (_Path(default_data_dir()) / "strategies.json")
-            try:
-                local_mtime = local_path.stat().st_mtime
-            except OSError:
-                local_mtime = 0.0
             local_count = len(manager.store.list())
-            verdict = decide_sync(cloud_data, local_mtime, local_count)
+            last_seen = cloud._read_state()
+            verdict = decide_sync(cloud_data, last_seen, local_count)
             if verdict == "apply_cloud":
                 n = _apply_cloud_strategies(state, cloud_data["strategies"])
-                log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端较新，覆盖本地 {n} 条策略"
-                    f"（云端时间 {cloud_data.get('updated_at')} vs 本地 mtime "
-                    f"{_dt2.fromtimestamp(local_mtime).isoformat(timespec='seconds')}）")
+                log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端被其他机器更新过，覆盖本地 "
+                    f"{n} 条策略（云端时间 {cloud_data.get('updated_at')}，"
+                    f"本机锚点 {last_seen}）")
                 state.pusher.notice(
                     "info", f"云端策略同步：云端数据较新，已覆盖本地（{n} 条策略）——"
                     "如与本机预期不符请核对")
@@ -188,10 +183,10 @@ def _on_ctp_ready(state, ctp) -> None:
                 payload = "[\n" + ",\n".join(
                     "  " + s.model_dump_json() for s in manager.store.list()) + "\n]"
                 if cloud.upload_local(payload):
-                    log(f"FAOS_CLOUD_LOCAL_WON {cloud.key} 本机数据较新（或云端无数据），"
-                        f"已上传 {local_count} 条覆盖云端")
+                    log(f"FAOS_CLOUD_LOCAL_WON {cloud.key} 云端未被其他机器更新，"
+                        f"已上传本机 {local_count} 条覆盖云端")
                     state.pusher.notice(
-                        "info", f"云端策略同步：本机数据较新，已上传云端（{local_count} 条策略）"
+                        "info", f"云端策略同步：已上传本机数据（{local_count} 条策略）"
                         if cloud_data is not None else
                         "云端策略同步：云端无该账号数据，已上传本机数据作为初始基线"
                         "（其他电脑登录同一账号将自动同步）")

@@ -17,12 +17,16 @@ from typing import Optional
 
 
 class CloudSync:
-    def __init__(self, host: str, port: int = 6379, password: str = "", db: int = 0):
+    def __init__(self, host: str, port: int = 6379, password: str = "", db: int = 0,
+                 state_path=None):
         # 分离字段（不用 URL：密码含 #/% 等字符会被 URL 解析截断，2026-10-27 实证）
         self._host = (host or "").strip()
         self._port = int(port or 6379)
         self._password = password or ""
         self._db = int(db or 0)
+        # 同步锚点文件（2026-11-11 定稿：记「上次与云端同步时的 updated_at」，
+        # 判定云端是否被其他机器更新过——摆脱两机时钟差/mtime 精度依赖）
+        self._state_path = state_path
         self._account: Optional[str] = None
         self._client = None  # 懒建（首次网络操作时连接）
         self._client_lock = threading.Lock()
@@ -126,30 +130,56 @@ class CloudSync:
     # -- 写入 ----------------------------------------------------------------
 
     @staticmethod
-    def _wrap(payload: str) -> str:
-        """数组 payload → 云端包装格式（内容+时间戳，2026-10-28 用户定稿：
-        云端/本地比对，时间新者优先）。时间戳秒级（与本地 mtime 秒级截断同口径——
-        2026-10-30 实证：微秒尾部会让同一台机的重启总判「云端较新」触发无谓
-        重载）。解析失败原样存（store 产出的 payload 恒为合法 JSON，此分支防御）。"""
+    def _wrap(payload: str):
+        """数组 payload → 云端包装格式 {updated_at, strategies}。
+        返回 (存储文本, updated_at)。时间戳秒级。解析失败原样存（防御分支，
+        store 产出的 payload 恒为合法 JSON）。"""
         try:
             strategies = json.loads(payload)
         except Exception:
-            return payload
+            return payload, None
         from datetime import datetime
 
-        return json.dumps({"updated_at": datetime.now().isoformat(timespec="seconds"),
-                           "strategies": strategies}, ensure_ascii=False)
+        updated_at = datetime.now().isoformat(timespec="seconds")
+        return json.dumps({"updated_at": updated_at, "strategies": strategies},
+                          ensure_ascii=False), updated_at
+
+    def _read_state(self) -> Optional[str]:
+        """上次与云端同步时的 updated_at 锚点（None=这台机从未同步过）。"""
+        if self._state_path is None:
+            return None
+        try:
+            raw = self._state_path.read_text(encoding="utf-8")
+            return json.loads(raw).get("last_seen")
+        except Exception:
+            return None
+
+    def _write_state(self, updated_at: Optional[str]) -> None:
+        """锚点落盘（每次成功上传/覆盖后记录）。"""
+        if self._state_path is None or updated_at is None:
+            return
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            self._state_path.write_text(
+                json.dumps({"last_seen": updated_at}, ensure_ascii=False),
+                encoding="utf-8")
+        except Exception as e:
+            from faos_app.log import log
+
+            log(f"FAOS_CLOUD_STATE_FAIL {e}")
 
     def upload_local(self, payload: str) -> bool:
-        """同步上传（云端首次引导/本机较新覆盖）：成功返回 True。"""
+        """同步上传（云端首次引导/本机较新覆盖）：成功返回 True 并记录锚点。"""
         client = self._get_client()
         if client is None or self.key is None:
             return False
+        wrapped, updated_at = self._wrap(payload)
         try:
-            client.set(self.key, self._wrap(payload))
+            client.set(self.key, wrapped)
+            self._write_state(updated_at)
             from faos_app.log import log
 
-            log(f"FAOS_CLOUD_PUSHED {self.key}（同步）")
+            log(f"FAOS_CLOUD_PUSHED {self.key}（同步，锚点 {updated_at}）")
             return True
         except Exception as e:
             from faos_app.log import log
@@ -194,8 +224,10 @@ class CloudSync:
         client = self._get_client()
         if client is None or self.key is None:
             return True  # 未配置/不可达：放弃（不空转），本地交易不受影响
+        wrapped, updated_at = self._wrap(payload)
         try:
-            client.set(self.key, self._wrap(payload))
+            client.set(self.key, wrapped)
+            self._write_state(updated_at)  # 锚点=本机最新上传（别机更新检测基准）
             return True
         except Exception as e:
             from faos_app.log import log
@@ -214,24 +246,35 @@ def _parse_iso(value):
         return None
 
 
-def decide_sync(cloud: Optional[dict], local_mtime: float, local_count: int) -> str:
-    """云端 vs 本地比对决策（2026-10-28 用户定稿：内容+时间最新者优先）。
+def decide_sync(cloud: Optional[dict], last_seen: Optional[str],
+                local_count: int) -> str:
+    """云端/本地覆盖方向决策（2026-11-11 定稿：**锚点判定**，摆脱两机时钟差
+    与 mtime 精度依赖——2026-11-10 日志实证秒级时间戳恒输给亚秒 mtime，跨机
+    接管失效互相覆盖「订阅不一样」）。
 
-    返回 "apply_cloud"（云端覆盖本地）| "push_local"（本地上传覆盖云端）。
-    - 云端无数据/损坏 → push_local（本地有则上传作基线；本地也空则写空基线）
-    - 本地空且云端有内容 → apply_cloud（空本地接收云端，无论时间）
-    - 云端旧格式（无时间戳）或时间损坏 → 本地有数据则 push_local（视为较旧）
-    - 双方都有：云端 updated_at > 本地文件 mtime → apply_cloud，否则 push_local
-      （两台机器时钟差会影响该判断，日志会打印两侧时间供排查）
+    依据「云端是否被其他机器更新过」（last_seen=本机上次与云端同步时的锚点）：
+    - 云端无数据/损坏 → push_local（本机有则上传作基线；本地空写空基线）
+    - 本机空且云端有内容 → apply_cloud（空本地接收云端，无论时间）
+    - 本机从未与云端同步过（last_seen=None，新机首次接入）→ 云端有内容即
+      apply_cloud（换机接管）
+    - last_seen == 云端 updated_at → 云端自上次同步后无人动过 → 本机改动
+      为新 → push_local（上传覆盖云端）
+    - last_seen != 云端 updated_at → 云端被其他机器更新过 → apply_cloud
+      （云端覆盖本地）
+    （两台机同时在线会被 CTP 单会话互踢，正常不会并发写。）
     """
     if cloud is None:
         return "push_local"
     cloud_count = len(cloud.get("strategies") or [])
+    cloud_at = str(cloud.get("updated_at") or "")
     if cloud_count > 0 and local_count <= 0:
         return "apply_cloud"  # 本地空：云端有内容就接收
     if local_count <= 0:
         return "push_local"  # 双方皆空：写空基线
-    at = _parse_iso(cloud.get("updated_at"))
-    if at is None:  # 旧格式/时间坏：无时间依据，本地有效数据优先
-        return "push_local"
-    return "apply_cloud" if at.timestamp() > local_mtime else "push_local"
+    if last_seen is None:
+        return "apply_cloud" if cloud_count > 0 else "push_local"
+    if cloud_at and cloud_at == last_seen:
+        return "push_local"  # 云端没被别机动过：本机改动上传
+    if not cloud_at:
+        return "push_local"  # 旧格式（无时间戳）：无法判定来源，保守保本地
+    return "apply_cloud"  # 云端被别机更新过：云端覆盖本地
