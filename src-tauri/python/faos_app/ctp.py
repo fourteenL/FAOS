@@ -113,6 +113,12 @@ class CtpService:
         self._reconnect_count = 0                   # 本轮连续自动重连次数（就绪/断开复位）
         self._last_setting: Optional[dict] = None   # 最近一次拨号参数（重连复用）
         self._gave_up_notified = False
+        # 断网自动重连（2026-11-10 用户需求：原因 8193「发送失败」等 socket 断开后
+        # 只能手动点连接——现在 3s 起指数退避自动重连直到恢复；与登录停滞自愈是
+        # 两条路径：停滞=连接在只是无响应（重发 login），断开=socket 已断（重建连接））
+        self._auto_reconnect_count = 0              # 断网自动重连累计（就绪复位）
+        self._reconnect_pending = False             # 已调度待执行的防重标记
+        self._shutting_down = False                 # 退出标志（应用关闭停止重连）
 
     # -- 生命周期 -----------------------------------------------------------
 
@@ -217,6 +223,7 @@ class CtpService:
             log(f"FAOS_CTP_RECONNECT_FAIL {e}")
 
     def shutdown(self) -> None:
+        self._shutting_down = True  # 断网自动重连停止调度
         if self.main_engine is not None:
             try:
                 self.main_engine.close()
@@ -273,10 +280,23 @@ class CtpService:
                 if self.on_ready is not None:
                     self.on_ready()
         elif "连接断开" in msg:
-            self._set_state("disconnected", msg)
+            # 断开分流（2026-11-10）：行情/交易前置是独立 socket——行情断开交易
+            # 不受影响（保持 ready，行情停滞前端已有可视化），交易断开才整体断开。
+            # 两类都会调度自动重连（原因 8193=发送失败/8192=心跳超时/4097=读失败
+            # /4098=写失败，网络瞬断、休眠唤醒、前置主动断）。
+            is_md = "行情服务器" in msg
+            reason = self._reason_zh(msg)
+            notice = f"CTP {'行情' if is_md else '交易'}连接断开（{reason}）: {msg}"
             self._ready_fired = False  # 重连成功后再次就绪时重放回调
-            self._connected = False  # 允许重新手动拨号
-            self._push.notice("warn", f"CTP 连接断开: {msg}")
+            self._connected = False    # 允许重新手动拨号
+            if is_md and self.state == "ready":
+                # 交易通道正常：整体状态保持 ready（不吓用户），行情停滞前端可见
+                self._push.notice("warn", notice + "——交易不受影响，"
+                                  "行情若持续不恢复将自动重连")
+            else:
+                self._set_state("disconnected", msg)
+                self._push.notice("warn", notice + "，将自动重连")
+            self._schedule_auto_reconnect(reason)
         elif "失败" in msg or "错误" in msg:
             # 撤单竞态（CTP 错误 26）：委托在撤单请求到达前已全成交/已撤销——
             # 属正常竞态（2026-10-21 用户实证误报为红色错误吓人），仅记日志不外报
@@ -287,6 +307,73 @@ class CtpService:
                 return
             self._push.notice("error", f"CTP: {msg}")
 
+    @staticmethod
+    def _reason_zh(msg: str) -> str:
+        """CTP onFrontDisconnected 原因码 → 中文（unknown 原样保留数字）。"""
+        REASONS = {"8193": "发送失败", "8192": "心跳超时", "4097": "读取失败",
+                   "4098": "写入失败", "4099": "其他错误"}
+        for code, zh in REASONS.items():
+            if f"原因{code}" in msg:
+                return zh
+        return "网络异常"
+
+    def _schedule_auto_reconnect(self, reason: str) -> None:
+        """断网自动重连调度（2026-11-10 用户需求）：3s 起指数退避（上限 60s），
+        一直重试直到恢复/手动停止/手动拨号接管。防重入（md+td 相继断开只调一次）。"""
+        from faos_app.log import log
+
+        if self._shutting_down or self._reconnect_pending:
+            return
+        if self._portal is None:  # 无 portal（部分测试环境）：只记录不调度
+            log(f"FAOS_CTP_AUTO_RECONNECT_SKIP 无调度线程（{reason}）")
+            return
+        self._reconnect_pending = True
+        self._auto_reconnect_count += 1
+        delay = min(3 * (2 ** (self._auto_reconnect_count - 1)), 60)
+        n = self._auto_reconnect_count
+        log(f"FAOS_CTP_AUTO_RECONNECT 第{n}次调度，{delay}s 后重连（{reason}）")
+        self._push.notice("warn", f"CTP 断开，{delay} 秒后自动重连"
+                          f"（第 {n} 次；恢复后自动重订行情）")
+        if self._portal is None:
+            return
+
+        async def runner():
+            import anyio
+
+            await anyio.sleep(delay)
+            self._reconnect_pending = False
+            if self._shutting_down:
+                return
+            if self.state in ("connected", "logining"):
+                return  # 手动拨号/停滞自愈已接管：不重复动作
+            self._reconnect_gateway_full()
+
+        self._portal.start_task_soon(runner)
+
+    def _reconnect_gateway_full(self) -> None:
+        """断网重连执行：关闭已断的 API（回调线程已随 onFrontDisconnected 退出，
+        close 幂等安全——与登录阻塞中销毁网关会原生崩溃的场景不同，beta.10 教训
+        仅适用于回调线程仍阻塞时）→ 重建连接，自动重走 授权→登录→结算→合约查询。"""
+        from faos_app.log import log
+
+        if self.main_engine is None or not self._last_setting:
+            log("FAOS_CTP_AUTO_RECONNECT_FAIL 无拨号参数（未手动连接过）")
+            return
+        try:
+            gw = self.main_engine.get_gateway("CTP")
+            for api in (getattr(gw, "td_api", None), getattr(gw, "md_api", None)):
+                if api is not None:
+                    try:
+                        api.close()
+                    except Exception:
+                        pass  # 回调线程已退出，close 幂等
+            self.main_engine.connect(self._last_setting, "CTP")
+            log("FAOS_CTP_AUTO_RECONNECT_DIAL 已发起重连拨号")
+        except Exception as e:
+            log(f"FAOS_CTP_AUTO_RECONNECT_FAIL {e}")
+            self._reconnect_pending = False
+            self._schedule_auto_reconnect(f"重连失败 {e}")  # 退避继续重试
+
     def _set_state(self, state: str, msg: Optional[str] = None) -> None:
         self.state = state
         if state == "logining" and self._login_since is None:
@@ -295,6 +382,13 @@ class CtpService:
             self._login_since = None
             self._reconnect_count = 0   # 就绪复位：下一轮可再自愈
             self._gave_up_notified = False
+            if self._auto_reconnect_count > 0:
+                self._push.notice("success", f"CTP 自动重连成功"
+                                  f"（历经 {self._auto_reconnect_count} 次重试），交易已恢复")
+                from faos_app.log import log
+
+                log(f"FAOS_CTP_AUTO_RECONNECT_OK 历经 {self._auto_reconnect_count} 次重试")
+            self._auto_reconnect_count = 0  # 就绪复位：下一轮断网从 3s 重新退避
         elif state == "disconnected":
             self._login_since = None
             self._reconnect_count = 0

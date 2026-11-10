@@ -98,11 +98,12 @@ export const useAppStore = defineStore("app", {
           if (p.state === "disconnected") this.ctpStep = "";
           // 等待起点（2026-11-09）：进入连接中/登录中/重连中即计时（期间状态切换
           // 不重置），就绪/断开清零——登录等待时长显示/退出提醒用
-          if (p.state === "ready" || p.state === "disconnected" || p.state === "error") {
+          if (p.state === "ready" || p.state === "error") {
             this.ctpWaitStart = 0;
           } else if (IN_PROGRESS.includes(p.state) && !IN_PROGRESS.includes(prev)) {
             this.ctpWaitStart = Date.now();
           }
+          // disconnected 不清零：自动重连等待期继续累计（2026-11-10 断网重连配套）
         }
       });
       listenPy("order", (p) => {
