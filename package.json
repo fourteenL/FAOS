@@ -12,6 +12,7 @@
   "dependencies": {
     "@tauri-apps/api": "2.8",
     "ant-design-vue": "^4.2.6",
+    "@ant-design/icons-vue": "^7.0.1",
     "pinia": "^3.0.3",
     "tauri-plugin-pytauri-api": "^0.8.0",
     "vue": "^3.5.0"

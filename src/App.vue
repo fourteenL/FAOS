@@ -135,7 +135,6 @@ watchNotices();
     <a-layout-header style="height: auto; padding: 0; background: #fff; color: #333">
       <StatusBanner>
         <template #actions>
-          <NoticeBell />
           <a-popconfirm title="停止全部策略？（撤所有触发单+停所有算法，持仓保留）" @confirm="doStopAll">
             <a-button size="small" danger>全部停止</a-button>
           </a-popconfirm>
@@ -143,6 +142,7 @@ watchNotices();
           <a-button size="small" @click="openSubscription">订阅管理</a-button>
           <AccountPositions />
           <a-button size="small" @click="openSettings">设置</a-button>
+          <NoticeBell />
         </template>
       </StatusBanner>
       <SettingsDrawer ref="settingsDrawer" />

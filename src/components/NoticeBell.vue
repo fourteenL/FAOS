@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from "vue";
+import { BellOutlined } from "@ant-design/icons-vue";
 import { useAppStore } from "../stores/app.js";
 
 const store = useAppStore();
@@ -28,7 +29,9 @@ function remove(n) {
 <template>
   <span>
     <a-badge :count="unreadCount" :overflow-count="99" size="small">
-      <a-button size="small" @click="toggle">🔔 通知</a-button>
+      <a-button size="small" title="会话通知" @click="toggle">
+        <BellOutlined />
+      </a-button>
     </a-badge>
     <div v-if="open" class="fpanel" @click.self="open = false">
       <div class="fpanel-card">
