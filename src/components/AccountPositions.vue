@@ -35,9 +35,13 @@ function toggle() {
         <div v-if="rows.length" class="fpanel-body">
         <div class="ap-body">
           <div v-for="r in rows" :key="r.sym" class="ap-row">
-            <span class="mono">{{ r.sym }}</span>
-            <span :class="{ hl: r.long_today || r.long_yd }">多 今{{ r.long_today }}/{{ r.long_yd }}昨</span>
-            <span :class="{ hl: r.short_today || r.short_yd }">空 今{{ r.short_today }}/{{ r.short_yd }}昨</span>
+            <span class="mono sym">{{ r.sym }}</span>
+            <div v-if="r.long_today || r.long_yd" class="pos-block long"
+                 title="多头持仓（今/昨）">多 今{{ r.long_today }}/{{ r.long_yd }}昨</div>
+            <div v-else class="pos-block empty">多 --</div>
+            <div v-if="r.short_today || r.short_yd" class="pos-block short"
+                 title="空头持仓（今/昨）">空 今{{ r.short_today }}/{{ r.short_yd }}昨</div>
+            <div v-else class="pos-block empty">空 --</div>
           </div>
         </div>
         </div>
@@ -49,9 +53,15 @@ function toggle() {
 
 <style scoped>
 .fpanel-body { overflow-y: auto; flex: 1 1 auto; min-height: 0; }
-.ap-body { display: flex; flex-direction: column; gap: 3px; }
-.ap-row { display: flex; gap: 12px; font-size: 12px; }
-.ap-row .hl { color: #cf1322; font-weight: 600; }
+.ap-body { display: flex; flex-direction: column; gap: 4px; }
+.ap-row { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.ap-row .sym { width: 92px; font-family: Consolas, monospace; }
+/* 持仓色块（2026-11-11 用户需求）：有持仓=绿底/红底白字，无持仓淡灰 */
+.pos-block { padding: 3px 10px; border-radius: 4px; font-weight: 600;
+  min-width: 92px; text-align: center; }
+.pos-block.long { background: #389e0d; color: #fff; }
+.pos-block.short { background: #cf1322; color: #fff; }
+.pos-block.empty { background: #f5f5f5; color: #bbb; font-weight: 400; }
 .ap-empty { color: #999; font-size: 12px; line-height: 1.6; }
 .mono { font-family: Consolas, monospace; }
 /* 与其余顶栏弹出框同风格（fpanel 全局样式在 App.vue） */
