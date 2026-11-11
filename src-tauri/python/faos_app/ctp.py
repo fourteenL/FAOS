@@ -491,8 +491,11 @@ class CtpService:
         return oms.get_tick(vt_symbol) if oms else None
 
     def send_leg_order(self, vt_symbol: str, direction, offset,
-                       price: float, volume: float) -> str:
-        """单腿直接限价委托（今昨仓管理平仓用，绕过价差算法）。返回 vt_orderid。"""
+                       price: float, volume: float, reference: str = "") -> str:
+        """单腿直接限价委托（今昨仓管理平仓用，绕过价差算法）。返回 vt_orderid。
+
+        reference 非空时随单携带（如 "{APP_NAME}_{pair}"）——成交回报据此归属
+        策略账本（spread_service._order_pair 同源机制，2026-11-11）。"""
         from vnpy.trader.constant import OrderType
         from vnpy.trader.object import OrderRequest
 
@@ -507,5 +510,6 @@ class CtpService:
             type=OrderType.LIMIT,
             price=price,
             volume=volume,
+            reference=reference or "",
         )
         return self.main_engine.send_order(req, "CTP")

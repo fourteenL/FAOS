@@ -64,6 +64,7 @@ class SpreadService:
         self._order_pair: dict[str, str] = {}  # vt_orderid -> pair（算法委托）
         self._booked_tradeids: set = set()  # 已入账成交号（事件重放去重）
         self._stopping_orders: set = set()  # 主动撤（停止/超时/急停/退出/清理）的委托号——撤单数不计
+        self._manual_orders: set = set()  # 手动单（今昨仓管理平仓，2026-11-11）：不计撤单风控、成交后重算价差份数
         self._rearm_counts: dict = {}  # (sid, action, spread) → 连续超时重挂次数（通知/日志可见）
         if event_engine is not None:
             self._install_algo_class()
@@ -416,6 +417,13 @@ class SpreadService:
             return
         self._process_spread_algo(item)
 
+    def register_manual_order(self, vt_orderid: str) -> None:
+        """登记手动单（今昨仓管理平仓，2026-11-11）：委托带 reference → 成交照常
+        归属入策略账本；但**不计撤单风控**（撤单上限只统计价差算法 A 腿撤单，
+        2026-10-23 定稿口径——手动管理单不属追价算法）。"""
+        if vt_orderid:
+            self._manual_orders.add(vt_orderid)
+
     def _process_order_event(self, order) -> None:
         """算法委托回报：登记委托号→策略（供成交入账/撤单计数归属）+ 撤单风控计数。
 
@@ -432,6 +440,8 @@ class SpreadService:
         prefix = f"{APP_NAME}_"
         if ref.startswith(prefix) and order.vt_orderid not in self._order_pair:
             self._order_pair[order.vt_orderid] = ref[len(prefix):]
+        if order.vt_orderid in self._manual_orders:
+            return  # 手动平仓单（带归属不入撤单风控，2026-11-11）
         if order.status != _Status.CANCELLED:
             return
         if order.vt_orderid in self._stopping_orders:
@@ -485,6 +495,11 @@ class SpreadService:
                                   getattr(trade.direction, "value", trade.direction),
                                   getattr(trade.offset, "value", trade.offset),
                                   trade.volume)
+        if trade.vt_orderid in self._manual_orders and not s.active_algos:
+            # 手动平仓成交（今昨仓管理，2026-11-11）：价差份数按两腿账本取小重算
+            # ——策略持仓随平仓即时更新（旧版要等重连 clamp 才纠正，用户实证）。
+            # 有运行算法时跳过（held 由算法完成时累计，避免双计；差异由 clamp/对账兜底）
+            self._recompute_held_from_book(s, trade)
         self._store.update(s)
         self._push.strategy(s)
         from faos_app.log import log
@@ -495,6 +510,30 @@ class SpreadService:
             f"{getattr(trade.direction, 'value', trade.direction)}@"
             f"{getattr(trade.offset, 'value', trade.offset)} "
             f"{trade.volume} → {s.leg_book.get(trade.vt_symbol.split('.')[0])}")
+
+    def _recompute_held_from_book(self, s, trade) -> None:
+        """手动平仓成交后按策略自身账本重算价差份数（2026-11-11）。
+
+        配对口径：空头份=min(A空, B多)、多头份=min(A多, B空)——两腿账本都在
+        （10-19 后策略成交即建账本）时以账本为准，单腿平掉后配对份数正确回落，
+        交替平两腿不会重复扣。任一腿账本缺失（老策略）→ 退回本笔扣减：卖平减
+        多头份、买平减空头份（归零封底）。"""
+        a_key = vt_symbol_of(s.leg_a).split(".")[0]
+        b_key = vt_symbol_of(s.leg_b).split(".")[0]
+        ea = (s.leg_book or {}).get(a_key)
+        eb = (s.leg_book or {}).get(b_key)
+        if ea is not None and eb is not None:
+            tot = lambda e, d: max(0.0, float(e.get(f"{d}_td", 0) or 0)
+                                   + float(e.get(f"{d}_yd", 0) or 0))
+            s.held_long_units = round(min(tot(ea, "long"), tot(eb, "short")), 6)
+            s.held_short_units = round(min(tot(ea, "short"), tot(eb, "long")), 6)
+        else:
+            d = str(getattr(trade.direction, "value", trade.direction))
+            off = str(getattr(trade.offset, "value", trade.offset))
+            if off not in ("开", "open", ""):  # 平仓成交才扣（开仓不属手动平仓路径）
+                field = "held_long_units" if d in ("空", "short") else "held_short_units"
+                setattr(s, field, round(max(0.0, (getattr(s, field) or 0) - trade.volume), 6))
+        s.held_units = round(s.held_long_units - s.held_short_units, 6)
 
     def _plan_close_split(self, strategy: Strategy, trigger) -> tuple:
         """平仓显式今昨拆分（2026-10-28 修订：账本∩柜台逐桶，保策略归属）：

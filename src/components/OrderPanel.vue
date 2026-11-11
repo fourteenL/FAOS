@@ -53,7 +53,9 @@ const staleText = computed(() => {
 });
 
 
-// 差价来源=人工：面板预填策略保存的价；下单时后端自动保存新价回策略。
+// 差价来源=人工：面板输入框只跟随策略保存的价（2026-11-11 用户需求：挂单价
+// 不再顶掉输入框——旧实现有挂单时显示挂单价、平仓挂单还会顶掉开仓框；挂单价
+// 看「挂单监控」列表即可）。下单时后端自动保存新价回策略（哨兵价除外）。
 // 脏字段保护：用户改过的输入不被策略事件重置——追价期每次 A 腿撤单都推策略更新
 // （撤单计数变化），旧实现会把你正在输入的价格打回旧保存值（表现为"下单后价格变/负价变正"）
 const dirty = new Set();
@@ -61,7 +63,7 @@ const markDirty = (field) => dirty.add(field);
 let lastId = null;
 
 watch(
-  () => [s.value?.id, s.value?.triggers.length, s.value?.manual_open_short, s.value?.manual_open_long,
+  () => [s.value?.id, s.value?.manual_open_short, s.value?.manual_open_long,
          s.value?.manual_close_short, s.value?.manual_close_long],
   () => {
     if (!s.value) {
@@ -71,18 +73,16 @@ watch(
       dirty.clear();  // 切换策略：恢复预填
     }
     lastId = s.value?.id;
-    const trigOf = (a) => (s.value.triggers || []).find((t) => t.action === a);
-    for (const [field, manual, action] of [
-      ["open_short", "manual_open_short", "open_short"],
-      ["close_short", "manual_close_short", "close_short"],
-      ["open_long", "manual_open_long", "open_long"],
-      ["close_long", "manual_close_long", "close_long"],
+    for (const [field, manual] of [
+      ["open_short", "manual_open_short"],
+      ["close_short", "manual_close_short"],
+      ["open_long", "manual_open_long"],
+      ["close_long", "manual_close_long"],
     ]) {
       if (dirty.has(field)) {
         continue;  // 用户输入保住
       }
-      const t = trigOf(action);
-      form[field] = t ? t.spread : s.value[manual];  // 挂单字段显示挂单价，否则显示保存价
+      form[field] = s.value[manual] ?? null;  // 只显示策略保存的差价
     }
   },
   { immediate: true }

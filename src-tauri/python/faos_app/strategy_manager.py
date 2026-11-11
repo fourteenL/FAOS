@@ -545,13 +545,18 @@ class StrategyManager:
             # 填错方向顶多不触发，按持仓 clamp 无敞口风险）
             _validate_price_pair(new_open, new_close, side_zh)
         # 平仓单只写平价字段（含平仓通道反向单与原生 close_* 动作）
+        # 哨兵价不落策略价差（2026-11-11 用户实证：±999/±9999 立即触发/测试单
+        # 会把人工保存的差价冲掉，之后输入框与表格列显示的都是哨兵值）
+        sentinel = abs(float(spread)) >= _SENTINEL_ABS
         if is_close_order and action in (TriggerAction.open_short, TriggerAction.open_long):
             # 平仓通道价格写入对应侧平价字段（2026-10-28 修存量 bug：旧实现按
             # 动作写字段——平空把空平价覆盖进 manual_open_long 多开价列）
-            setattr(s, close_f, spread)
-        else:
+            if not sentinel:
+                setattr(s, close_f, spread)
+        elif not sentinel:
             setattr(s, _MANUAL_FIELD[action], spread)  # 下单价保存进策略价差（行情退役后差价来源=人工）
-        if companion_spread is not None:  # 开仓下单时对应平仓价一并保存（用户定稿）
+        if companion_spread is not None and abs(float(companion_spread)) < _SENTINEL_ABS:
+            # 开仓下单时对应平仓价一并保存（用户定稿）；哨兵同样不落
             setattr(s, _CLOSE_COMPANION[action], companion_spread)
         from faos_app.log import log
 

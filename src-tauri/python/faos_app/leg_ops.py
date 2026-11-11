@@ -8,15 +8,35 @@ from typing import Optional
 from faos_app.ctp import order_to_dict, trade_to_dict
 from faos_app.models import Strategy
 from faos_app.spread_service import vt_symbol_of
+from vnpy_spreadtrading import APP_NAME
 
 _LEGS = {"A": "leg_a", "B": "leg_b"}
+# 目标字段 → 账本字段（leg_book 键=今 td/昨 yd）
+_BOOK_KEY = {"long_today": "long_td", "long_yd": "long_yd",
+             "short_today": "short_td", "short_yd": "short_yd"}
 
 
 class LegOps:
-    def __init__(self, ctp, store, chasing_provider=None):
+    def __init__(self, ctp, store, chasing_provider=None, manual_order_registrar=None):
         self._ctp = ctp
         self._store = store
         self._chasing_provider = chasing_provider  # () -> {pair: str}
+        # 手动单登记器（spread_service.register_manual_order）：成交照常归属入账，
+        # 但不计撤单风控（2026-11-11 今昨仓管理平仓带归属配套）
+        self._manual_order_registrar = manual_order_registrar
+
+    @staticmethod
+    def _own_display(entry: dict, rolled: bool) -> dict:
+        """策略自身账本 → 今昨显示口径（own_* 前缀，避免与柜台口径键冲突）。
+        未结转（book_day≠当前交易日）时今仓实际已属昨（roll_book 尚未跑）——
+        显示按结转后视图，不改账本。"""
+        out = {}
+        for d in ("long", "short"):
+            td = float(entry.get(f"{d}_td", 0) or 0)
+            yd = float(entry.get(f"{d}_yd", 0) or 0)
+            out[f"own_{d}_today"], out[f"own_{d}_yd"] = (0.0, round(td + yd, 6)) if rolled \
+                else (round(td, 6), round(yd, 6))
+        return out
 
     def leg_snapshot(self, strategy_id: int) -> dict:
         s: Strategy = self._store.get(strategy_id)
@@ -26,6 +46,11 @@ class LegOps:
         trades = self._ctp.get_trades_recent() if hasattr(self._ctp, "get_trades_recent") else []
         positions = self._ctp.get_positions()
         chasing = (self._chasing_provider or dict)().get(s.pair)
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import trading_day_str
+
+        rolled = s.book_day != trading_day_str(_dt.now())  # 未结转：今仓已属昨（显示口径）
 
         out = {}
         for tag in ("A", "B"):
@@ -44,6 +69,10 @@ class LegOps:
                 elif "short" in d:
                     short_pos += p.volume
                     short_yd += yd
+            # 本策略自身今昨账本（2026-11-11 用户实证：柜台全账户口径会把共享腿
+            # 他策略/手动仓都算进来——「点击 ag 显示全部 ag 仓位」）；今昨仓管理
+            # 预填与展示只看本策略成交累计的账本
+            own = self._own_display((s.leg_book or {}).get(sym.split(".")[0]) or {}, rolled)
             out[f"leg_{tag.lower()}"] = {
                 "symbol": sym,
                 "orders": leg_orders,
@@ -55,6 +84,7 @@ class LegOps:
                 "long_yd": float(long_yd),
                 "short_today": float(short_pos - short_yd),
                 "short_yd": float(short_yd),
+                **own,  # own_long_today / own_long_yd / own_short_today / own_short_yd
                 "chasing": chasing if tag == "A" else None,  # 主动腿 A 才有追价
             }
         return out
@@ -72,20 +102,31 @@ class LegOps:
         return len(active)
 
     def close_leg_to_target(self, strategy_id: int, leg: str, targets: dict) -> dict:
-        """单腿平仓到目标数（今昨仓管理，2026-10-14 用户定稿：填目标点按钮即平差额）。
+        """单腿平仓到目标数（今昨仓管理；2026-11-11 修订：按**本策略自身账本**差额平）。
 
-        只平不开：目标 < 当前的差额下对手价限价单（卖=bid_1、买=ask_1，立即成交取向），
-        今仓用平今、昨仓用平昨（上期所要求）；绕过价差算法——手动管理单腿敞口用。
+        差额 = 本策略 leg_book 该桶 − 目标（填目标点按钮即平差额，2026-10-14 定稿），
+        封顶柜台该桶实际可平（账本∩柜台逐桶——账本虚高/他策略占用时宁可少平，
+        防超平被 CTP 拒单或吃他策略仓）；只平不开，今仓平今、昨仓平昨，对手价
+        立即成交取向；绕过价差算法。发单带策略归属 reference（{APP_NAME}_{pair}）：
+        成交回报自动回写本策略账本与价差份数——2026-11-11 用户实证：旧版无归属，
+        平完后策略持仓纹丝不动，要等重连 clamp 才被纠正。
         targets: {long_today, long_yd, short_today, short_yd} 目标持仓（未填的项不动）。"""
         if leg not in _LEGS:
             raise ValueError(f"未知腿: {leg}（应为 A 或 B）")
         s: Strategy = self._store.get(strategy_id)
         if s is None:
             raise ValueError(f"策略不存在: {strategy_id}")
+        from datetime import datetime as _dt
+
         from vnpy.trader.constant import Direction, Offset
 
+        from faos_app.leg_book import roll_book
+
+        roll_book(s, _dt.now())  # 跨交易日先结转（今昨口径与柜台一致）
+        self._store.update(s)
         sym = vt_symbol_of(getattr(s, _LEGS[leg]))
-        cur = self._leg_position_split(sym)
+        entry = (s.leg_book or {}).get(sym.split(".")[0]) or {}
+        counter = self._leg_position_split(sym)
         tick = self._ctp.get_tick(sym)
         if tick is None or not (tick.bid_price_1 and tick.ask_price_1):
             raise ValueError(f"{sym} 无有效行情，无法定价平仓（稍候重试）")
@@ -96,6 +137,7 @@ class LegOps:
             ("short_yd", Direction.LONG, Offset.CLOSEYESTERDAY, tick.ask_price_1),
         ]
         sent = []
+        shortfall = {}  # 账本有差额但柜台该桶无可平（他策略占用/已被动平）——只报不发
         for key, direction, offset, price in plans:
             want = targets.get(key)
             if want is None:
@@ -103,21 +145,30 @@ class LegOps:
             want = float(want)
             if want < 0:
                 raise ValueError("目标持仓不能为负数")
-            delta = cur[key] - want
+            own = float(entry.get(_BOOK_KEY[key], 0) or 0)
+            delta = own - want
             if delta < -1e-9:
-                raise ValueError(f"目标大于当前持仓（{key} 当前 {cur[key]:g}）——只平不开")
+                raise ValueError(f"目标大于本策略持仓（{key} 当前 {own:g}）——只平不开")
             if delta <= 1e-9:
                 continue
-            if abs(delta - round(delta)) > 1e-6:
+            vol = min(delta, float(counter.get(key, 0) or 0))  # 账本∩柜台逐桶
+            if abs(vol - round(vol)) > 1e-6:
                 raise ValueError(f"平仓数量必须为整数手（{key} 差额 {delta:g}）")
-            volume = int(round(delta))
-            vt_orderid = self._ctp.send_leg_order(sym, direction, offset, price, volume)
+            volume = int(round(vol))
+            if volume < delta - 1e-9:  # 柜台可平不足（含 0）：差额点名，宁可少平
+                shortfall[key] = round(delta - volume, 6)
+            if volume <= 0:
+                continue
+            vt_orderid = self._ctp.send_leg_order(sym, direction, offset, price, volume,
+                                                  reference=f"{APP_NAME}_{s.pair}")
+            if self._manual_order_registrar:
+                self._manual_order_registrar(vt_orderid)  # 手动单：不计撤单风控
             sent.append({"key": key, "vt_orderid": vt_orderid, "direction": "卖" if direction == Direction.SHORT else "买",
                          "offset": "平今" if offset == Offset.CLOSETODAY else "平昨",
                          "price": price, "volume": volume})
-        if not sent:
-            raise ValueError("无平仓数量（目标与当前一致或未填写）")
-        return {"symbol": sym, "sent": sent}
+        if not sent and not shortfall:
+            raise ValueError("无平仓数量（目标与本策略持仓一致或未填写）")
+        return {"symbol": sym, "sent": sent, "shortfall": shortfall}
 
     def _leg_position_split(self, sym: str) -> dict:
         """该合约当前持仓的今昨拆分 {long_today, long_yd, short_today, short_yd}。"""
