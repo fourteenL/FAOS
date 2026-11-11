@@ -142,6 +142,8 @@ watchNotices();
           <a-button size="small" @click="openSubscription">订阅管理</a-button>
           <AccountPositions />
           <a-button size="small" @click="openSettings">设置</a-button>
+        </template>
+        <template #right>
           <NoticeBell />
         </template>
       </StatusBanner>

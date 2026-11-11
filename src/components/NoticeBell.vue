@@ -28,11 +28,11 @@ function remove(n) {
 
 <template>
   <span>
-    <a-badge :count="unreadCount" :overflow-count="99" size="small">
-      <a-button size="small" title="会话通知" @click="toggle">
-        <BellOutlined />
-      </a-button>
-    </a-badge>
+    <span class="bell" title="会话通知" @click="toggle">
+      <a-badge :count="unreadCount" :overflow-count="99" size="small">
+        <BellOutlined class="bell-icon" />
+      </a-badge>
+    </span>
     <div v-if="open" class="fpanel" @click.self="open = false">
       <div class="fpanel-card">
         <div class="fpanel-head">
@@ -59,8 +59,10 @@ function remove(n) {
 </template>
 
 <style scoped>
+.bell { cursor: pointer; font-size: 17px; color: #555; line-height: 1; }
+.bell-icon { font-size: 16px; color: inherit; }
 .n-row { display: flex; gap: 8px; align-items: flex-start; font-size: 12px;
-  padding: 4px 6px; border-radius: 4px; }
+  line-height: 1.35; padding: 1px 4px; border-radius: 4px; }
 .n-row.unread { background: #f0f7ff; }
 .n-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; }
 .n-ts { color: #999; flex-shrink: 0; }
@@ -77,7 +79,7 @@ function remove(n) {
   margin-bottom: 8px; flex-shrink: 0; padding-bottom: 8px; border-bottom: 1px solid #f0f0f0; }
 .close { font-size: 18px; color: #999; line-height: 1; }
 .fpanel-body { overflow-y: auto; flex: 1 1 auto; min-height: 0;
-  display: flex; flex-direction: column; gap: 2px; }
+  display: flex; flex-direction: column; }
 .fbtns { display: flex; gap: 8px; justify-content: flex-end;
   flex-shrink: 0; padding-top: 10px; border-top: 1px solid #f0f0f0; }
 </style>
