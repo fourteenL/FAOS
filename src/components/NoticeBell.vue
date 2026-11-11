@@ -62,7 +62,7 @@ function remove(n) {
 .bell { cursor: pointer; font-size: 17px; color: #555; line-height: 1; }
 .bell-icon { font-size: 16px; color: inherit; }
 .n-row { display: flex; gap: 8px; align-items: flex-start; font-size: 12px;
-  line-height: 1.35; padding: 1px 4px; border-radius: 4px; }
+  line-height: 1.35; padding: 3px 6px; border-radius: 4px; }
 .n-row.unread { background: #f0f7ff; }
 .n-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex-shrink: 0; }
 .n-ts { color: #999; flex-shrink: 0; }
@@ -79,7 +79,7 @@ function remove(n) {
   margin-bottom: 8px; flex-shrink: 0; padding-bottom: 8px; border-bottom: 1px solid #f0f0f0; }
 .close { font-size: 18px; color: #999; line-height: 1; }
 .fpanel-body { overflow-y: auto; flex: 1 1 auto; min-height: 0;
-  display: flex; flex-direction: column; }
+  display: flex; flex-direction: column; gap: 6px; }
 .fbtns { display: flex; gap: 8px; justify-content: flex-end;
   flex-shrink: 0; padding-top: 10px; border-top: 1px solid #f0f0f0; }
 </style>
