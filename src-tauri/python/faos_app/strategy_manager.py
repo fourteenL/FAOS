@@ -589,6 +589,31 @@ class StrategyManager:
 
     # -- 重启恢复 ---------------------------------------------------------------
 
+    def replace_from_cloud(self, strategies: list) -> int:
+        """云端数据整体替换本地（2026-10-27 定稿云端优先）：落盘→recover→推送前端。
+
+        2026-11-12 用户需求「策略不存在的自动删除」：被云端移除/被 recover 失效
+        清理（死腿/非法合约）的本机策略逐条推删除事件——前端自动删幽灵行（旧
+        实现只 upsert 新集，被覆盖掉的策略永远留在表格，操作全报「策略不存在」、
+        轮询刷 stderr「策略不存在: N」）。返回保留条数。"""
+        old_ids = {s.id for s in self._store.list()}
+        self._store.replace_all(strategies)
+        self.recover()  # 触发单保留重挂、订阅是会话态必须重订；死腿/非法合约在 recover 内自动清理
+        removed = sorted(old_ids - {s.id for s in self._store.list()})
+        for sid in removed:
+            self._push.strategy_deleted(sid)  # 前端移除该行+清选中（幽灵行自动删除）
+        for s in self._store.list():
+            self._push.strategy(s)
+        if removed:
+            from faos_app.log import log
+
+            names = "、".join(f"#{i}" for i in removed)
+            log(f"FAOS_CLOUD_REMOVED {names}（云端覆盖后本机不再存在的策略，已推送前端删除）")
+            self._push.notice(
+                "warn", f"云端策略同步：本机 {len(removed)} 条策略已被云端数据移除（{names}）"
+                "——已从列表删除；其柜台持仓不受影响，请与无限易核对")
+        return len(self._store.list())
+
     def recover(self) -> None:
         """启动恢复：清除运行中算法状态；触发单保留并重挂（armed）；
         旧默认交易参数（5/5/对手价/对手价）归一为新默认（A挂价+0 / B对手价+100）；

@@ -128,7 +128,9 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
 
 def _apply_cloud_strategies(state, data: list) -> int:
     """云端 strategies 覆盖本地（2026-10-27 用户定稿：云端优先）：校验→整体替换
-    （落盘）→recover（清算法状态/账本结转/重订行情）→推送前端。坏条跳过不崩。"""
+    （落盘）→recover（清算法状态/账本结转/重订行情）→推送前端。坏条跳过不崩。
+    替换与推送（含被移除策略的删除事件，2026-11-12「策略不存在的自动删除」）
+    在 StrategyManager.replace_from_cloud——本模块 pytest 不可导入（pytauri）。"""
     from faos_app.models import Strategy
 
     good, bad_idx = [], []
@@ -137,15 +139,11 @@ def _apply_cloud_strategies(state, data: list) -> int:
             good.append(Strategy.model_validate(x))
         except Exception:
             bad_idx.append(i)
-    manager = state.manager
-    manager.store.replace_all(good)
-    manager.recover()  # 触发单保留重挂、订阅是会话态必须重订
-    for s in manager.store.list():
-        state.pusher.strategy(s)
+    n = state.manager.replace_from_cloud(good)
     if bad_idx:
         state.pusher.notice(
             "warn", f"云端策略数据第 {bad_idx} 条损坏已跳过（保留 {len(good)} 条）")
-    return len(good)
+    return n
 
 
 def _on_ctp_ready(state, ctp) -> None:
