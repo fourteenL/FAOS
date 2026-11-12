@@ -28,6 +28,10 @@ Write-Host "[2/4] 安装 Python 依赖 ..."
 # pyembed 内置 pip 足够），--disable-pip-version-check 压制同类告警
 & $pyembed\python.exe -m pip install --disable-pip-version-check ./src-tauri vnpy vnpy_ctp vnpy_spreadtrading
 if ($LASTEXITCODE -ne 0) { throw "pip install 失败" }
+# 本包强制重装（2026-11-12 实证：faos_app 版本不变时上面一行被 pip「已满足」跳过，
+# pyembed 残留上次构建的旧代码——出包含旧后端。--no-deps 只重装本包不动三方依赖）
+& $pyembed\python.exe -m pip install --disable-pip-version-check --force-reinstall --no-deps ./src-tauri
+if ($LASTEXITCODE -ne 0) { throw "pip 强制重装失败" }
 
 # 2.5 生成发行配置（剥离账号/密码，只保留服务器地址等非账号信息）
 Write-Host "[2.5/4] 生成 settings.dist.json（无凭据，临时目录构建后清理）..."
