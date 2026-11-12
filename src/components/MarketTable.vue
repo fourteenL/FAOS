@@ -38,9 +38,18 @@ function rowBg(row) {
   return "";
 }
 
-// 策略归属的腿仓位：双向份推导（2026-10-20：锁仓时双向并存；份数单位=手——
-// 挂单 lots 即手数，历史版本误再乘单份导致「开 4 手显示 8」）
+// 策略归属的腿仓位（2026-11-12 用户需求：策略行持仓列改读策略自身今昨账本）——
+// 旧实现由价差份数推导（假设两腿完美配对），单腿平仓/账本修正/跨机数据差异后
+// 与实际脱节（无限易有仓策略行不显示）。leg_book 有该腿记录 → 今+昨合计；
+// 老策略无账本 → 回退价差份数推导。份数单位=手（挂单 lots 即手数，历史版本
+// 误再乘单份导致「开 4 手显示 8」的 10-20 修保持）
 function legPos(row, leg, dir) {
+  const sym = String(leg === "a" ? row.leg_a : row.leg_b || "").split(".")[0];
+  const entry = row.leg_book?.[sym];
+  if (entry) {
+    const d = dir === "long" ? "long" : "short";
+    return (entry[`${d}_td`] || 0) + (entry[`${d}_yd`] || 0);
+  }
   const longVol = row.held_long_units || 0;
   const shortVol = row.held_short_units || 0;
   let v = 0;

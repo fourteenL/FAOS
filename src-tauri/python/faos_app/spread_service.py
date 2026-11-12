@@ -512,22 +512,21 @@ class SpreadService:
             f"{trade.volume} → {s.leg_book.get(trade.vt_symbol.split('.')[0])}")
 
     def _recompute_held_from_book(self, s, trade) -> None:
-        """手动平仓成交后按策略自身账本重算价差份数（2026-11-11）。
+        """手动平仓成交后按策略自身账本重算价差份数（2026-11-11；11-12 抽公共助手）。
 
         配对口径：空头份=min(A空, B多)、多头份=min(A多, B空)——两腿账本都在
-        （10-19 后策略成交即建账本）时以账本为准，单腿平掉后配对份数正确回落，
-        交替平两腿不会重复扣。任一腿账本缺失（老策略）→ 退回本笔扣减：卖平减
-        多头份、买平减空头份（归零封底）。"""
+        （10-19 后策略成交即建账本）时以账本为准（leg_book.recompute_held_units），
+        单腿平掉后配对份数正确回落，交替平两腿不会重复扣。任一腿账本缺失（老
+        策略）→ 退回本笔扣减：卖平减多头份、买平减空头份（归零封底）。"""
         a_key = vt_symbol_of(s.leg_a).split(".")[0]
         b_key = vt_symbol_of(s.leg_b).split(".")[0]
+        from faos_app.leg_book import recompute_held_units
+
         ea = (s.leg_book or {}).get(a_key)
         eb = (s.leg_book or {}).get(b_key)
         if ea is not None and eb is not None:
-            tot = lambda e, d: max(0.0, float(e.get(f"{d}_td", 0) or 0)
-                                   + float(e.get(f"{d}_yd", 0) or 0))
-            s.held_long_units = round(min(tot(ea, "long"), tot(eb, "short")), 6)
-            s.held_short_units = round(min(tot(ea, "short"), tot(eb, "long")), 6)
-        else:
+            recompute_held_units(s, a_key, b_key)
+        else:  # 老策略两腿账本缺一：退回本笔扣减
             d = str(getattr(trade.direction, "value", trade.direction))
             off = str(getattr(trade.offset, "value", trade.offset))
             if off not in ("开", "open", ""):  # 平仓成交才扣（开仓不属手动平仓路径）

@@ -22,16 +22,15 @@ function holdTxt(row) {
   const base = net < 0 ? "空头价差" : net > 0 ? "多头价差" : "无";
   return `净持仓 ${Math.abs(net)} 份（${base}${lock > 0 ? `，锁仓 ${lock} 份` : ""}）`;
 }
-// 今昨仓管理（2026-11-11 用户定稿：表格布局+两按钮两阶段）——
-// 「修改持仓」仅保存目标（不发委托）；「自动平仓」按已保存目标两腿一起执行
-// （差额只平不开、今平今/昨平昨）。tgt 输入框预填本策略自身账本持仓
-// （own_*，非柜台全账户），切策略重预填；自动平仓后目标失效+重预填新持仓
+// 今昨仓管理（2026-11-12 用户定稿改版）——
+// 「修改持仓」=把输入值直接写入策略今昨账本（不发委托，保存即生效：策略行
+// 持仓列/价差份数随两腿取小重算即时反映；对齐无限易实际持仓的录入/纠错用）；
+// 「自动平仓」=按当前输入值向柜台平差额（差额只平不开、封顶柜台可平），
+// 无需先点保存。tgt 未触碰字段持续跟随本策略账本（own_*）
 const tgt = reactive({
   A: { long_today: null, long_yd: null, short_today: null, short_yd: null },
   B: { long_today: null, long_yd: null, short_today: null, short_yd: null },
 });
-const savedTgt = ref(null);      // 「修改持仓」保存的目标（{A:{...},B:{...}}；null=未保存）
-let savedForId = null;           // 目标所属策略 id（切策略即失效）
 const TGT_KEYS = ["long_today", "long_yd", "short_today", "short_yd"];
 
 // touched=用户改过的目标字段（leg:k）：10s 刷新不覆盖用户编辑；未触碰的字段
@@ -53,29 +52,36 @@ function prefillTargets() {
 
 const SHORTFALL_ZH = { long_today: "多今", long_yd: "多昨", short_today: "空今", short_yd: "空昨" };
 
-function saveTargets() {
-  if (!s.value) return;
-  const incomplete = ["A", "B"].some((leg) =>
+function tgtComplete() {
+  return !["A", "B"].some((leg) =>
     TGT_KEYS.some((k) => tgt[leg][k] == null || tgt[leg][k] < 0));
-  if (incomplete) {
+}
+
+async function saveTargets() {
+  if (!s.value) return;
+  if (!tgtComplete()) {
     message.warning("持仓数据未同步或输入非法，稍候再试");
     return;
   }
-  savedTgt.value = { A: { ...tgt.A }, B: { ...tgt.B } };
-  savedForId = s.value.id;
-  message.success("目标今昨仓已保存（未发委托）；点「自动平仓」按目标执行");
+  try {
+    await store.setLegBook(s.value.id, { A: { ...tgt.A }, B: { ...tgt.B } });
+    touched.clear();
+    message.success("策略持仓已修改（账本直改，未发委托）；策略行持仓列已更新");
+  } catch (e) {
+    message.error(String(e));
+  }
 }
 
 async function autoCloseAll() {
   if (!s.value) return;
-  if (!savedTgt.value || savedForId !== s.value.id) {
-    message.warning("请先点「修改持仓」保存目标，再自动平仓");
+  if (!tgtComplete()) {
+    message.warning("持仓数据未同步或输入非法，稍候再试");
     return;
   }
   const results = [];
   for (const leg of ["A", "B"]) {
     try {
-      const r = await store.closeLegTarget(s.value.id, leg, { ...savedTgt.value[leg] });
+      const r = await store.closeLegTarget(s.value.id, leg, { ...tgt[leg] });
       const parts = (r.sent || []).map((x) => `${x.direction}${x.volume}手·${x.offset}`);
       const lack = Object.entries(r.shortfall || {})
         .map(([k, v]) => `${SHORTFALL_ZH[k] || k} 差 ${v} 手柜台无可平`);
@@ -86,9 +92,8 @@ async function autoCloseAll() {
     }
   }
   message.info(results.join("；"), 6);
-  // 平仓已执行：目标失效+输入框重置重预填（随成交回写刷新为本策略新持仓；
-  // 强制重新「修改持仓」再平，防成交未入账时重复点击按旧目标重复发单）
-  savedTgt.value = null;
+  // 平仓已执行：输入框重置重预填（随成交回写刷新为本策略新持仓；差额按实时
+  // 账本计算，成交未入账时重复点击差额仍在、封顶柜台可平，不会超平吃他策略仓）
   touched.clear();
   for (const leg of ["A", "B"]) {
     for (const k of TGT_KEYS) tgt[leg][k] = null;
@@ -266,11 +271,11 @@ async function removeStrategy() {
           <a-input-number v-model:value="tgt.B.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_yd')" />
         </div>
         <div class="tgt-btns">
-          <a-button size="small" @click="saveTargets">修改持仓（保存目标）</a-button>
+          <a-button size="small" @click="saveTargets">修改持仓（写入策略）</a-button>
           <a-button size="small" danger @click="autoCloseAll">自动平仓</a-button>
         </div>
       </div>
-      <p class="hint">输入框预填本策略自身持仓（不含共享腿上其他策略/手动仓；柜台全账户见顶栏「持仓」）。「修改持仓」仅保存目标（不发委托，可反复核对）；「自动平仓」两腿按已保存目标执行——差额只平不开、封顶柜台实际可平（不足时点名提示），今仓平今/昨仓平昨，对手价立即成交取向；成交后本策略持仓自动更新。此为单腿手动管理，不经价差算法。</p>
+      <p class="hint">输入框预填本策略自身持仓（不含共享腿上其他策略/手动仓；柜台全账户见顶栏「持仓」）。「修改持仓」=把输入值写入策略持仓记录（保存即生效、不发委托，策略行持仓列即时更新——对齐无限易实际持仓用）；「自动平仓」=按当前输入值向柜台平差额——只平不开、封顶柜台实际可平（不足时点名提示），今仓平今/昨仓平昨，对手价立即成交取向。此为单腿手动管理，不经价差算法。</p>
 
     </template>
     <div v-else class="placeholder">点击上方表格选择一个策略后在此管理</div>

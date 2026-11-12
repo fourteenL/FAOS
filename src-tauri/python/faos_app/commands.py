@@ -85,6 +85,10 @@ class CloseLegTargetBody(LegBody):
     short_yd: Optional[float] = None  # 今昨仓管理：目标持仓（未填项不动，只平不开）
 
 
+class SetLegBookBody(IdBody):
+    legs: dict  # {"A": {long_today, long_yd, short_today, short_yd}, "B": {...}}（未填的腿/桶不动）
+
+
 class LoginBody(BaseModel):
     ctp_account: str
     ctp_password: str
@@ -344,6 +348,12 @@ async def close_leg_target(body: CloseLegTargetBody, state: Annotated[AppState, 
         body.strategy_id, body.leg,
         {"long_today": body.long_today, "long_yd": body.long_yd,
          "short_today": body.short_today, "short_yd": body.short_yd})))
+
+
+@commands.command()
+async def set_leg_book(body: SetLegBookBody, state: Annotated[AppState, State()]) -> Strategy:
+    """修改持仓：直接改写策略今昨账本（不发委托）——保存即生效，策略行持仓即时反映。"""
+    return _guard(state, lambda: state.manager.set_leg_book(body.strategy_id, body.legs))
 
 
 @commands.command()

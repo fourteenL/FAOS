@@ -614,6 +614,48 @@ class StrategyManager:
                 "——已从列表删除；其柜台持仓不受影响，请与无限易核对")
         return len(self._store.list())
 
+    def set_leg_book(self, strategy_id: int, legs: dict) -> Strategy:
+        """修改持仓：直接改写策略今昨账本（2026-11-12 用户定稿：保存即生效，
+        不发委托——账本修正/录入用，对齐无限易实际持仓）。
+
+        legs: {"A": {long_today, long_yd, short_today, short_yd},
+               "B": {...}} 两腿目标桶（手数，非负整数）。旧实现只存隐藏目标
+        不动账本——用户点保存期望策略持仓随之变化（两次实证反馈）。
+        跨交易日先结转（输入值=当前交易日口径）；价差份数按两腿取小重算
+        （配对口径），策略行持仓列（前端读 leg_book）即时反映。"""
+        s = self._require(strategy_id)
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import _leg_entry, recompute_held_units, roll_book
+        from faos_app.spread_service import vt_symbol_of
+
+        roll_book(s, _dt.now())  # 输入值=当前交易日口径，先结转再写
+        for tag, field in (("A", "leg_a"), ("B", "leg_b")):
+            want = legs.get(tag)
+            if want is None:
+                continue  # 未填的腿不动
+            sym = vt_symbol_of(getattr(s, field)).split(".")[0]
+            entry = _leg_entry(s, sym)
+            for k, book_key in (("long_today", "long_td"), ("long_yd", "long_yd"),
+                                ("short_today", "short_td"), ("short_yd", "short_yd")):
+                v = want.get(k)
+                if v is None:
+                    continue  # 未填的桶不动
+                v = float(v)
+                if v < 0:
+                    raise ValueError("持仓不能为负数")
+                if abs(v - round(v)) > 1e-6:
+                    raise ValueError(f"持仓必须为整数手（{tag}腿 {k}={v:g}）")
+                entry[book_key] = float(round(v, 6))
+        recompute_held_units(s, str(s.leg_a).split(".")[0], str(s.leg_b).split(".")[0])
+        self._store.update(s)
+        self._push.strategy(s)
+        from faos_app.log import log
+
+        log(f"FAOS_OP #{s.id} {s.pair} 修改持仓（账本直改，未发委托）"
+            + "；".join(f"{t}={legs.get(t)}" for t in ("A", "B") if legs.get(t) is not None))
+        return s
+
     def recover(self) -> None:
         """启动恢复：清除运行中算法状态；触发单保留并重挂（armed）；
         旧默认交易参数（5/5/对手价/对手价）归一为新默认（A挂价+0 / B对手价+100）；

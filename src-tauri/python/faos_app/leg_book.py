@@ -78,6 +78,27 @@ def _clamp_entry(entry: dict) -> Optional[str]:
     return "、".join(bad) if bad else None
 
 
+def recompute_held_units(s, a_key: str, b_key: str) -> bool:
+    """按两腿账本取小重算价差份数（配对口径，2026-11-12 抽公共）。
+
+    多头份=min(A多, B空)、空头份=min(A空, B多)——两腿账本齐（10-19 后成交即建）
+    时以账本为准：单腿平仓/账本修正后配对份数正确回落，交替平两腿不重复扣。
+    任一腿账本缺失（老策略）→ 不动（调用方自行决定回退口径）。返回是否有变更。"""
+    ea = (s.leg_book or {}).get(a_key)
+    eb = (s.leg_book or {}).get(b_key)
+    if ea is None or eb is None:
+        return False
+    tot = lambda e, d: max(0.0, float(e.get(f"{d}_td", 0) or 0)
+                           + float(e.get(f"{d}_yd", 0) or 0))
+    long_new = round(min(tot(ea, "long"), tot(eb, "short")), 6)
+    short_new = round(min(tot(ea, "short"), tot(eb, "long")), 6)
+    changed = (long_new != s.held_long_units or short_new != s.held_short_units)
+    s.held_long_units = long_new
+    s.held_short_units = short_new
+    s.held_units = round(long_new - short_new, 6)
+    return changed
+
+
 def roll_daily_cancel_count(s, now) -> bool:
     """撤单数按交易日清零（2026-10-31 用户定稿：自记当天的撤单数）。
 

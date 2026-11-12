@@ -191,6 +191,12 @@ export const useAppStore = defineStore("app", {
     async closeLegTarget(id, leg, targets) {
       return call("close_leg_target", { strategy_id: id, leg, ...targets });
     },
+    async setLegBook(id, legs) {
+      // 修改持仓：直改策略账本（不发委托）——后端回推新策略（含重算的价差份数）
+      const s = await call("set_leg_book", { strategy_id: id, legs });
+      this.upsertStrategy(s);
+      return s;
+    },
     async reorderStrategies(orderedIds) {
       const list = await call("reorder_strategies", { ordered_ids: orderedIds });
       for (const s of list || []) this.upsertStrategy(s);
