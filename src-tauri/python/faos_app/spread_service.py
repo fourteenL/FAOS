@@ -613,7 +613,8 @@ class SpreadService:
         # 均在 push 之后才 pop，运行帧/完成帧都能取到
         _r = self._algo_rearm.get(item.algoid)
         d["trigger_price"] = _r[2] if _r else None
-        d["start_time"] = self._algo_walltime.get(item.algoid)
+        d["start_time"] = (getattr(item, "first_fill_time", "") or ""
+                           or self._algo_walltime.get(item.algoid))
         d["action"] = self._algo_action.get(item.algoid).value \
             if self._algo_action.get(item.algoid) else None
         d["is_close"] = bool(self._algo_close_mark.get(item.algoid))

@@ -10,11 +10,14 @@ const s = computed(() => store.selected);
 
 // 成交记录列表（2026-11-07 用户需求：差价信息改列表，多仓多次开平各自看滑点）——
 // 数据源=py://algo 快照（后端补 trigger_price/action/is_close）；只列有成交的，
-// 最新在上（store.algos 最新在前，取前 20 条）。滑点=成交均价−触发价：做多有利为负、做空有利为正
+// 最新在上（store.algos 最新在前）。上限 50 条（2026-11-19 用户实证：20 条会截掉
+// 早期记录——#38 一天 24+ 条，最早的几条看不到）；单腿成交也算（leg_max_traded，
+// 价差口径 traded_price=0 时仍显示）
 const fills = computed(() =>
   store.algos
-    .filter((a) => a.spread_name === s.value?.pair && a.traded_price > 0)
-    .slice(0, 20)
+    .filter((a) => a.spread_name === s.value?.pair
+      && (a.traded_price > 0 || (a.leg_max_traded || 0) > 0))
+    .slice(0, 50)
     .map((a) => {
       let slip = null;
       if (a.trigger_price != null) {
@@ -166,7 +169,8 @@ async function start(action) {
 }
 
 // 修改：改价 = 先按新价挂替换单（replace 豁免净额校验——持满仓也能改自己挂单的价），
-// 成功后再撤旧单；无挂单时等同启动。2026-10-15 夜盘实证：旧流程先撤后挂，持满份时被总份误拒。
+// 成功后再撤旧单。2026-11-19 用户实证「突然重新开仓」：挂单已触发成交后再点修改，
+// 旧实现静默变成新开仓（总份 3 单份 1 开一手后又开一手）——无在途挂单一律警告不执行。
 async function modify(action) {
   const spread = form[OPEN_INPUT[action]];
   if (spread == null) {
@@ -174,6 +178,10 @@ async function modify(action) {
     return;
   }
   const old = openTriggerOf(action);
+  if (!old) {
+    message.warning("该方向无在途挂单可修改（可能已触发成交/开仓）——确要新开仓请点「启动」");
+    return;
+  }
   try {
     await doPlace(action, spread, old?.trigger_id);
     if (old) {
@@ -312,7 +320,7 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
     </div>
 
     <div class="spread-info">
-      <div class="sec-title">成交记录（差价 / 滑点）</div>
+      <div class="sec-title">成交记录（差价 / 滑点 · 最近 50 条）</div>
       <div v-if="!fills.length" class="muted">暂无成交</div>
       <div v-for="f in fills" :key="f.algoid + f.status" class="fill-row">
         <span class="f-time">{{ f.start_time || "--" }}</span>

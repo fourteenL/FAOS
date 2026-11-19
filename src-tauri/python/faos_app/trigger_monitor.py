@@ -79,12 +79,19 @@ class TriggerMonitor:
                         pool = (s.held_short_units if t.action == TriggerAction.open_long
                                 else s.held_long_units)
                     if pool < 1e-9:
+                        # 2026-11-19 用户实证（#34 云端带回陈旧账本：账本 1 手、柜台 0，
+                        # 「有持仓但无法平」）：报实际数值+指路「修改持仓」对齐，
+                        # 不再笼统说「持仓已不存在」
+                        ledger = (s.held_short_units if t.action == TriggerAction.open_long
+                                  else s.held_long_units)
                         s.triggers.remove(t)
                         self._manager.store.update(s)
                         self._manager.push.strategy(s)
                         self._manager.push.notice(
-                            "warn", f"策略 #{s.id} {s.pair} 平仓触发单已失效"
-                            "（对应方向持仓已不存在），已自动撤销——避免反向开出新仓")
+                            "warn", f"策略 #{s.id} {s.pair} 平仓触发单已自动撤销：该方向"
+                            f"策略账本 {ledger:g} 手 / 柜台实际可平 0（避免反向开出新仓）"
+                            "——如已在无限易平掉/本无此仓，请在今昨仓管理「修改持仓」"
+                            "录入实际持仓对齐后再平")
                         continue
                 if not should_trigger(t.action, q, t.spread):
                     continue

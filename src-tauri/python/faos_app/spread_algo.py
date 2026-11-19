@@ -11,6 +11,7 @@ SpreadService 按策略账本算好的 {vt_symbol: {"yd": n, "td": m}}，发送�
 """
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 
 from vnpy.trader.constant import Direction, Offset, OrderType, Status
 from vnpy.trader.object import OrderRequest
@@ -42,13 +43,16 @@ class FaosAlgoItem(AlgoItem):
     腿部最大成交判定（10-28 夜盘 #27 A 腿平昨 1 成交、B 腿 300s 未成交被停，
     traded=0 → 敞口警告没弹、看门狗误当零成交尝试重挂）。
     leg_min_traded = 腿部最小成交量（2026-11-02）：全部成交但腿不齐（A 3/B 2）
-    时价差口径已达 traded，仍需告警敞口。hedge_shortfall = 补拆后仍缺的对冲量。"""
+    时价差口径已达 traded，仍需告警敞口。hedge_shortfall = 补拆后仍缺的对冲量。
+    first_fill_time = 首笔成交时间（2026-11-19：交易所时间戳，对齐无限易成交
+    时间——旧版开仓时间=算法启动时间，慢成交时对不上，11-19 实证差 50 秒）。"""
 
     chase_a: int = 0
     chase_b: int = 0
     leg_max_traded: float = 0.0
     leg_min_traded: float = 0.0
     hedge_shortfall: float = 0.0
+    first_fill_time: str = ""
 
 
 class FaosTakerAlgo(SpreadTakerAlgo):
@@ -65,6 +69,7 @@ class FaosTakerAlgo(SpreadTakerAlgo):
         self.leg_sends: dict[str, int] = {}
         self.leg_offset_done: dict[str, dict] = {}  # vt_symbol -> {"td","yd"} 本算法已成交今/昨量
         self.hedge_shortfall: float = 0.0  # 对冲缺口（补拆后柜台仍无可平的量，敞口口径）
+        self.first_fill_time: str = ""  # 首笔成交时间 HH:MM:SS（交易所时间戳）
 
     def _slip_for(self, vt_symbol: str) -> int:
         extra = self.extra or {}
@@ -84,7 +89,8 @@ class FaosTakerAlgo(SpreadTakerAlgo):
         return FaosAlgoItem(**asdict(base), chase_a=self.leg_sends.get(active, 0),
                             chase_b=passive_total,
                             leg_max_traded=max(leg_vals), leg_min_traded=min(leg_vals),
-                            hedge_shortfall=float(getattr(self, "hedge_shortfall", 0)))
+                            hedge_shortfall=float(getattr(self, "hedge_shortfall", 0)),
+                            first_fill_time=self.first_fill_time)
 
     def take_active_leg(self) -> None:
         """主动腿一次报全量（2026-10-20 夜盘实证：基类按盘口量分轮——单份 2 被
@@ -136,7 +142,11 @@ class FaosTakerAlgo(SpreadTakerAlgo):
             self.algo_engine.cancel_order(self, vt_orderid)
 
     def on_trade(self, trade) -> None:
-        """平仓拆分算法：按成交 Offset 累计本算法已成交的今/昨量（重发时重算剩余）。"""
+        """平仓拆分算法：按成交 Offset 累计本算法已成交的今/昨量（重发时重算剩余）；
+        首笔成交记录交易所时间戳（开仓时间展示，2026-11-19 对齐无限易）。"""
+        if not self.first_fill_time:
+            dt = trade.datetime or datetime.now()
+            self.first_fill_time = dt.strftime("%H:%M:%S") if hasattr(dt, "strftime") else str(dt)
         plan = (self.extra or {}).get("close_split", {})
         if trade.vt_symbol not in plan:
             return

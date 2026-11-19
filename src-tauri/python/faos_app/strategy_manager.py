@@ -480,7 +480,18 @@ class StrategyManager:
         if is_close_order and action in _OPEN_ACTIONS:
             pool = self.close_pool(s, action)  # 账本 ∩ 柜台实际（见 close_pool 口径）
             if pool < 1e-9:
-                raise ValueError("该方向无价差持仓可平（策略账本与柜台持仓均为 0）")
+                # 2026-11-19 用户实证「报错但也能平出来」：旧文案硬编码「均为 0」且
+                # 不区分在途平仓——本方向平仓算法执行中时柜台被冻结、可平为 0，等成交
+                # 即可，勿重复点击；真无仓时报实际数值并指路「修改持仓」对齐
+                if s.executing_action == action.value and s.active_algos:
+                    raise ValueError("该方向已有平仓委托在途（执行中），请等成交回报，勿重复点击")
+                ledger = (s.held_short_units if action == TriggerAction.open_long
+                          else s.held_long_units)
+                acct = self._account_pool(s, action)
+                raise ValueError(
+                    f"该方向无价差持仓可平（策略账本 {ledger:g} 手 / 柜台可平 "
+                    + ("未知" if acct is None else f"{acct:g} 手")
+                    + "）——如已在无限易平掉/本无此仓，请在今昨仓管理「修改持仓」录入实际持仓对齐")
             lots = min(lots, pool)
         # 开平语义第五次演进（2026-10-19 夜盘实测后用户终稿）：反方向挂单恢复为
         # 正常开仓（上期所双向锁仓=设计效果，与同向加仓一致）；平仓唯一入口仍是
