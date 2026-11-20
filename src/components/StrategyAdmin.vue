@@ -316,9 +316,9 @@ async function removeStrategy() {
 .tgt-corner { width: 128px; }
 .tgt-leg { width: 128px; font-weight: 600; padding-left: 12px; box-sizing: border-box; }
 .tgt-group { position: relative; display: flex; flex-direction: column; gap: 4px;
-  margin-top: 12px; padding-top: 2px; border-top: 1px solid #e8e8e8; }
-.grp-tag { position: absolute; top: -8px; left: 0; padding-right: 8px;
-  background: #fff; font-weight: 700; font-size: 12px; line-height: 15px; }
+  margin-top: 9px; padding-top: 1px; border-top: 1px solid #e8e8e8; }
+.grp-tag { position: absolute; top: -7px; left: 0; padding-right: 8px;
+  background: #fff; font-weight: 700; font-size: 11px; line-height: 13px; }
 .tgt-group.short .grp-tag { color: #cf1322; }
 .tgt-group.long .grp-tag { color: #389e0d; }
 .tgt-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
