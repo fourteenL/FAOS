@@ -667,6 +667,145 @@ class StrategyManager:
             + "；".join(f"{t}={legs.get(t)}" for t in ("A", "B") if legs.get(t) is not None))
         return s
 
+    def align_ledger_to_counter(self, ctp) -> int:
+        """首次登录持仓对账（2026-11-20 用户定稿：**持仓以柜台账本为准**）。
+
+        策略今昨账本与柜台实际不一致 → 自动改为柜台持仓。仅本会话首次就绪执行
+        （main 等持仓查询稳定后调度；重连时在途委托会冻结柜台量，对齐会误裁）。
+        规则（按合约+方向逐项）：
+        - 仅一个策略认领 → 该方向两桶整桶对齐柜台（幽灵削零/无主仓归属双向生效；
+          对手方向锁仓桶不动）；
+        - 零认领且柜台有仓 → 恰有一个策略的合约对含此合约时归属给它（无限易
+          手动仓录入），多策略共用合约则不猜、由对账告警点名；
+        - 多策略认领且合计 > 柜台 → 幽灵超认，从认领最小者先逐手削减（先昨后今）
+          ——宁可削减记录也不留可平幽灵仓（幽灵平仓会在柜台吃他策略仓）；
+        - 多策略认领且合计 < 柜台 → 不自动归属（close_pool「账本 0 按柜台」兜底
+          已可平），留对账告警。
+        返回修正条数。"""
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import roll_book
+        from faos_app.leg_ops import account_position_book
+        from faos_app.spread_service import vt_symbol_of
+
+        counter = account_position_book(ctp.get_positions())
+        if counter is None:
+            counter = {}
+        strategies = self._store.list()
+        fixes = []
+        changed_ids = set()
+
+        # 认领表：(裸合约, 方向) → [(策略, entry)]；合约 → 含它的策略（归属候选）
+        claims: dict = {}
+        owners: dict = {}
+        for s in strategies:
+            roll_book(s, _dt.now())
+            syms = set()
+            for leg_field in ("leg_a", "leg_b"):
+                sym = str(getattr(s, leg_field)).split(".")[0]
+                syms.add(sym)
+                entry = (s.leg_book or {}).get(sym)
+                if not entry:
+                    continue
+                for d in ("long", "short"):
+                    tot = max(0.0, float(entry.get(f"{d}_td", 0) or 0)) \
+                        + max(0.0, float(entry.get(f"{d}_yd", 0) or 0))
+                    if tot > 1e-9:
+                        claims.setdefault(sym, {}).setdefault(d, []).append((s, entry))
+            for sym in syms:
+                owners.setdefault(sym, []).append(s)
+
+        def _counter_buckets(sym):
+            row = counter.get(vt_symbol_of(sym))
+            return row or {"long_today": 0.0, "long_yd": 0.0,
+                           "short_today": 0.0, "short_yd": 0.0}
+
+        for sym, dirs in claims.items():
+            row = _counter_buckets(sym)
+            for d in ("long", "short"):
+                c_total = max(0.0, float(row.get(f"{d}_today", 0) or 0)) \
+                    + max(0.0, float(row.get(f"{d}_yd", 0) or 0))
+                cl = dirs.get(d, [])
+                claimed = sum(max(0.0, e.get(f"{d}_td", 0) or 0)
+                              + max(0.0, e.get(f"{d}_yd", 0) or 0) for _, e in cl)
+                if len(cl) == 1 and abs(claimed - c_total) > 1e-9:
+                    s0, e0 = cl[0]
+                    e0[f"{d}_td"] = float(row.get(f"{d}_today", 0) or 0)
+                    e0[f"{d}_yd"] = float(row.get(f"{d}_yd", 0) or 0)
+                    fixes.append(f"#{s0.id} {sym} {d} 对齐柜台 "
+                                 f"今{e0[f'{d}_td']:g}/昨{e0[f'{d}_yd']:g}")
+                    changed_ids.add(s0.id)
+                elif len(cl) > 1 and claimed > c_total + 1e-9:
+                    excess = round(claimed - c_total, 6)
+                    while excess > 1e-9:
+                        cl2 = sorted(cl, key=lambda x: max(0.0, x[1].get(f"{d}_td", 0) or 0)
+                                     + max(0.0, x[1].get(f"{d}_yd", 0) or 0))
+                        tgt = next((x for x in cl2
+                                    if max(0.0, x[1].get(f"{d}_td", 0) or 0)
+                                    + max(0.0, x[1].get(f"{d}_yd", 0) or 0) > 1e-9), None)
+                        if tgt is None:
+                            break
+                        e = tgt[1]
+                        cut = min(excess, max(0.0, float(e.get(f"{d}_yd", 0) or 0)))
+                        if cut > 1e-9:
+                            e[f"{d}_yd"] = round(float(e[f"{d}_yd"]) - cut, 6)
+                            excess = round(excess - cut, 6)
+                        cut2 = min(excess, max(0.0, float(e.get(f"{d}_td", 0) or 0)))
+                        if cut2 > 1e-9:
+                            e[f"{d}_td"] = round(float(e[f"{d}_td"]) - cut2, 6)
+                            excess = round(excess - cut2, 6)
+                        if cut + cut2 <= 1e-9:
+                            break
+                        fixes.append(f"#{tgt[0].id} {sym} {d} 超认削减 {cut + cut2:g} 手"
+                                     "（多策略合计超柜台，最小认领先减）")
+                        changed_ids.add(tgt[0].id)
+
+        # 零认领且柜台有仓：恰有一个策略的合约对含此合约 → 归属（录入实际持仓）
+        for sym in sorted(set(counter) | set(owners)):
+            raw = sym.split(".")[0]
+            row = counter.get(sym) or _counter_buckets(raw)
+            for d in ("long", "short"):
+                c_total = max(0.0, float(row.get(f"{d}_today", 0) or 0)) \
+                    + max(0.0, float(row.get(f"{d}_yd", 0) or 0))
+                if c_total <= 1e-9 or claims.get(raw, {}).get(d):
+                    continue  # 有认领的上面已处理
+                cands = owners.get(raw, [])
+                if len(cands) != 1:
+                    continue  # 多策略共用合约：不猜归属，对账告警兜底
+                s0 = cands[0]
+                if s0.leg_book is None:
+                    s0.leg_book = {}
+                e0 = s0.leg_book.setdefault(
+                    raw, {"long_td": 0, "long_yd": 0, "short_td": 0, "short_yd": 0})
+                have = max(0.0, float(e0.get(f"{d}_td", 0) or 0)) \
+                    + max(0.0, float(e0.get(f"{d}_yd", 0) or 0))
+                if have > 1e-9:
+                    continue  # 已有认领（兜底防重）
+                e0[f"{d}_td"] = float(row.get(f"{d}_today", 0) or 0)
+                e0[f"{d}_yd"] = float(row.get(f"{d}_yd", 0) or 0)
+                fixes.append(f"#{s0.id} {raw} {d} 无主仓归属柜台 "
+                             f"今{e0[f'{d}_td']:g}/昨{e0[f'{d}_yd']:g}")
+                changed_ids.add(s0.id)
+
+        from faos_app.leg_book import recompute_held_units
+
+        for s in strategies:
+            if s.id not in changed_ids:
+                continue
+            recompute_held_units(s, str(s.leg_a).split(".")[0], str(s.leg_b).split(".")[0])
+            self._store.update(s)
+            self._push.strategy(s)
+        if fixes:
+            from faos_app.log import log
+
+            log(f"FAOS_LEDGER_ALIGNED {len(fixes)} 条：" + "、".join(fixes)
+                + "（首次登录对账：持仓以柜台账本为准）")
+            self._push.notice(
+                "warn", f"首次登录持仓对账：{len(fixes)} 处策略账本与柜台不一致，"
+                "已按柜台实际持仓自动对齐（" + "；".join(fixes[:6])
+                + ("…" if len(fixes) > 6 else "") + "）——如与预期不符请在今昨仓管理核对")
+        return len(fixes)
+
     def recover(self) -> None:
         """启动恢复：清除运行中算法状态；触发单保留并重挂（armed）；
         旧默认交易参数（5/5/对手价/对手价）归一为新默认（A挂价+0 / B对手价+100）；

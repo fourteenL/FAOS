@@ -118,7 +118,7 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
                                manual_order_registrar=spread_service.register_manual_order)
         state.cloud_sync = cloud
         # CTP 就绪（合约查询完成）后经 portal 串行化做持仓校正
-        ctp.on_ready = lambda: portal.start_task_soon(_on_ctp_ready, state, ctp)
+        ctp.on_ready = lambda: portal.start_task_soon(_on_ctp_ready, state, ctp, portal)
     except Exception as e:  # CTP 初始化失败不阻塞应用启动
         pusher.notice("error", f"CTP 初始化失败: {e}")
         log(f"FAOS_CTP_INIT_FAIL {e}")
@@ -146,7 +146,7 @@ def _apply_cloud_strategies(state, data: list) -> int:
     return n
 
 
-def _on_ctp_ready(state, ctp) -> None:
+def _on_ctp_ready(state, ctp, portal) -> None:
     """CTP 就绪（合约加载完成）：云端策略同步 + 刷新合约种子 + 重订行情（兜底）+
     清理上一柜台会话残留挂单（同账号异地登录/异常退出遗留）+ 持仓校正。"""
     manager = state.manager
@@ -227,6 +227,35 @@ def _on_ctp_ready(state, ctp) -> None:
     except Exception as e:
         log(f"FAOS_STALE_ORDERS_CLEAN_FAIL {e}")
     manager.reconcile_holdings(ctp)
+    # 首次登录持仓对账（2026-11-20 用户定稿：持仓以柜台账本为准）——延迟到持仓
+    # 查询稳定（网关登录后 ~2-4s 才查首次持仓；连续两帧快照一致再对齐，防把
+    # 未加载完的空持仓当真平仓误裁），仅本会话首次（重连时在途委托冻结柜台量，
+    # 对齐会误裁真实仓——11-04 休眠重连教训）
+    if not getattr(state, "_ledger_aligned", False):
+        state._ledger_aligned = True
+
+        async def _align_when_stable():
+            import anyio
+
+            def _pos_key():
+                return sorted((p.vt_symbol, str(getattr(p.direction, "value", "")),
+                               float(p.volume or 0), float(getattr(p, "yd_volume", 0) or 0))
+                              for p in ctp.get_positions())
+
+            await anyio.sleep(5)  # 网关登录后首次持仓查询窗口
+            prev = None
+            for _ in range(10):
+                cur = _pos_key()
+                if cur == prev:
+                    break  # 连续两帧一致（含稳定为空=真平仓）
+                prev = cur
+                await anyio.sleep(1)
+            try:
+                manager.align_ledger_to_counter(ctp)
+            except Exception as e:
+                log(f"FAOS_LEDGER_ALIGN_FAIL {e}")
+
+        portal.start_task_soon(_align_when_stable)
 
 
 def main() -> int:
