@@ -322,7 +322,7 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
         <div class="line">
           <label>多开差价</label>
           <a-input-number v-model:value="form.open_long" :step="step" :precision="precision" size="small" style="width: 90px" @change="markDirty('open_long')" />
-          <a-button size="small" type="primary" @click="start('open_long')">启动</a-button>
+          <a-button size="small" class="btn-start-long" @click="start('open_long')">启动</a-button>
           <a-button size="small" @click="modify('open_long')">修改</a-button>
           <a-button size="small" :disabled="stopDisabled('long')" @click="stopCurrent('long')">停止</a-button>
         </div>
@@ -376,6 +376,8 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
 .zone-title.short { color: #cf1322; }
 .zone-title.long { color: #389e0d; }
 .cycle-ck { margin-left: auto; font-weight: 400; font-size: 12px; }
+.btn-start-long { background: #389e0d; border-color: #389e0d; color: #fff; font-weight: 600; }
+.btn-start-long:hover, .btn-start-long:focus { background: #55b437; border-color: #55b437; color: #fff; }
 .line { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
 .cur { font-size: 12px; color: #389e0d; white-space: nowrap; }
 .cur.off { color: #999; }

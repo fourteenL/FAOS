@@ -253,24 +253,17 @@ async function removeStrategy() {
           <span class="tgt-corner"></span>
           <span class="tgt-h">今仓</span>
           <span class="tgt-h">昨仓</span>
-          <span class="tgt-btn-cell"></span>
         </div>
         <div class="tgt-dir short">做空</div>
         <div class="tgt-row">
           <span class="tgt-leg">A腿 {{ legPos?.leg_a?.symbol || "--" }}</span>
           <a-input-number v-model:value="tgt.A.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_today')" />
           <a-input-number v-model:value="tgt.A.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_yd')" />
-          <span class="tgt-btn-cell">
-            <a-button size="small" @click="saveTargets">修改持仓</a-button>
-          </span>
         </div>
         <div class="tgt-row">
           <span class="tgt-leg">B腿 {{ legPos?.leg_b?.symbol || "--" }}</span>
           <a-input-number v-model:value="tgt.B.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_today')" />
           <a-input-number v-model:value="tgt.B.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_yd')" />
-          <span class="tgt-btn-cell">
-            <a-button size="small" danger @click="autoCloseAll">自动平仓</a-button>
-          </span>
         </div>
         <div class="tgt-dir long">做多</div>
         <div class="tgt-row">
@@ -283,8 +276,12 @@ async function removeStrategy() {
           <a-input-number v-model:value="tgt.B.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_today')" />
           <a-input-number v-model:value="tgt.B.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_yd')" />
         </div>
+        <div class="tgt-btns">
+          <span class="muted">做空/做多全部</span>
+          <a-button size="small" @click="saveTargets">修改持仓</a-button>
+          <a-button size="small" danger @click="autoCloseAll">自动平仓</a-button>
+        </div>
       </div>
-      <p class="hint">输入框预填本策略自身持仓（不含共享腿上其他策略/手动仓；柜台全账户见顶栏「持仓」）。「修改持仓」=把输入值写入策略持仓记录（保存即生效、不发委托，策略行持仓列即时更新——对齐无限易实际持仓用）；「自动平仓」=按当前输入值向柜台平差额——只平不开、封顶柜台实际可平（不足时点名提示），今仓平今/昨仓平昨，对手价立即成交取向。此为单腿手动管理，不经价差算法。</p>
 
     </template>
     <div v-else class="placeholder">点击上方表格选择一个策略后在此管理</div>
@@ -315,6 +312,6 @@ async function removeStrategy() {
 .tgt-dir { width: 128px; font-weight: 700; font-size: 12px; margin-top: 2px; }
 .tgt-dir.short { color: #cf1322; }
 .tgt-dir.long { color: #389e0d; }
-.tgt-btn-cell { width: 88px; display: flex; }
-.tgt-btn-cell :deep(button) { width: 100%; font-size: 12px; padding-left: 4px; padding-right: 4px; }
+.tgt-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.tgt-btns .muted { color: #999; font-size: 12px; }
 </style>
