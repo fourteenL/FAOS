@@ -667,7 +667,8 @@ class StrategyManager:
             + "；".join(f"{t}={legs.get(t)}" for t in ("A", "B") if legs.get(t) is not None))
         return s
 
-    def align_ledger_to_counter(self, ctp) -> int:
+    def align_ledger_to_counter(self, ctp, snapshot=None,
+                                snapshot_path=None, account="") -> int:
         """首次登录持仓对账（2026-11-20 用户定稿：**持仓以柜台账本为准**）。
 
         策略今昨账本与柜台实际不一致 → 自动改为柜台持仓。仅本会话首次就绪执行
@@ -677,11 +678,13 @@ class StrategyManager:
           对手方向锁仓桶不动）；
         - 零认领且柜台有仓 → 恰有一个策略的合约对含此合约时归属给它（无限易
           手动仓录入），多策略共用合约则不猜、由对账告警点名；
-        - 多策略认领且合计 > 柜台 → 幽灵超认，从认领最小者先逐手削减（先昨后今）
-          ——宁可削减记录也不留可平幽灵仓（幽灵平仓会在柜台吃他策略仓）；
+        - 多策略认领且合计 > 柜台（超认/幽灵）→ **桶级证据归因优先**（2026-11-20
+          用户质询「削最小认领可能误削真实仓」）：柜台相对上次快照在某桶减少
+          N 手=该桶被外部平掉 N 手，唯一持有该桶的认领者被削——证据归因；无快照
+          或证据歧义（多者持有同一桶）才回落「削最小认领」启发式（日志标注）；
         - 多策略认领且合计 < 柜台 → 不自动归属（close_pool「账本 0 按柜台」兜底
           已可平），留对账告警。
-        返回修正条数。"""
+        对齐后落盘柜台快照（下次对账的证据基线）。返回修正条数。"""
         from datetime import datetime as _dt
 
         from faos_app.leg_book import roll_book
@@ -737,28 +740,53 @@ class StrategyManager:
                     changed_ids.add(s0.id)
                 elif len(cl) > 1 and claimed > c_total + 1e-9:
                     excess = round(claimed - c_total, 6)
+                    # 桶级证据归因优先（2026-11-20 用户质询「削最小认领可能误削真实
+                    # 仓」）：柜台相对快照在某桶减少 N 手=该桶被外部平掉 N 手——唯一
+                    # 持有该桶的认领者被削；无快照/证据歧义才回落「削最小认领」
+                    # 启发式（fixes 文本标注「启发式」）
+                    snap_row = (snapshot or {}).get(vt_symbol_of(sym)) or {}
                     while excess > 1e-9:
-                        cl2 = sorted(cl, key=lambda x: max(0.0, x[1].get(f"{d}_td", 0) or 0)
-                                     + max(0.0, x[1].get(f"{d}_yd", 0) or 0))
-                        tgt = next((x for x in cl2
-                                    if max(0.0, x[1].get(f"{d}_td", 0) or 0)
-                                    + max(0.0, x[1].get(f"{d}_yd", 0) or 0) > 1e-9), None)
-                        if tgt is None:
+                        did = False
+                        for cb, bk in (("today", "td"), ("yd", "yd")):
+                            closed = max(0.0, float(snap_row.get(f"{d}_{cb}", 0) or 0)
+                                         - float(row.get(f"{d}_{cb}", 0) or 0))
+                            cands = [x for x in cl
+                                     if float(x[1].get(f"{d}_{bk}", 0) or 0) > 1e-9]
+                            if closed > 1e-9 and len(cands) == 1:
+                                e = cands[0][1]
+                                cut = min(excess, closed, float(e[f"{d}_{bk}"]))
+                                if cut > 1e-9:
+                                    e[f"{d}_{bk}"] = round(float(e[f"{d}_{bk}"]) - cut, 6)
+                                    excess = round(excess - cut, 6)
+                                    fixes.append(f"#{cands[0][0].id} {sym} {d}{bk} "
+                                                 f"证据削减 {cut:g} 手（快照增量：该桶被外部平掉）")
+                                    changed_ids.add(cands[0][0].id)
+                                    did = True
+                        if not did:
+                            cl2 = sorted(cl, key=lambda x: max(0.0, x[1].get(f"{d}_td", 0) or 0)
+                                         + max(0.0, x[1].get(f"{d}_yd", 0) or 0))
+                            tgt = next((x for x in cl2
+                                        if max(0.0, x[1].get(f"{d}_td", 0) or 0)
+                                        + max(0.0, x[1].get(f"{d}_yd", 0) or 0) > 1e-9), None)
+                            if tgt is None:
+                                break
+                            e = tgt[1]
+                            cut = min(excess, max(0.0, float(e.get(f"{d}_yd", 0) or 0)))
+                            if cut > 1e-9:
+                                e[f"{d}_yd"] = round(float(e[f"{d}_yd"]) - cut, 6)
+                                excess = round(excess - cut, 6)
+                            cut2 = min(excess, max(0.0, float(e.get(f"{d}_td", 0) or 0)))
+                            if cut2 > 1e-9:
+                                e[f"{d}_td"] = round(float(e[f"{d}_td"]) - cut2, 6)
+                                excess = round(excess - cut2, 6)
+                            if cut + cut2 <= 1e-9:
+                                break
+                            fixes.append(f"#{tgt[0].id} {sym} {d} 超认削减 {cut + cut2:g} 手"
+                                         "（无快照证据，启发式削最小认领）")
+                            changed_ids.add(tgt[0].id)
+                            did = True
+                        if not did:
                             break
-                        e = tgt[1]
-                        cut = min(excess, max(0.0, float(e.get(f"{d}_yd", 0) or 0)))
-                        if cut > 1e-9:
-                            e[f"{d}_yd"] = round(float(e[f"{d}_yd"]) - cut, 6)
-                            excess = round(excess - cut, 6)
-                        cut2 = min(excess, max(0.0, float(e.get(f"{d}_td", 0) or 0)))
-                        if cut2 > 1e-9:
-                            e[f"{d}_td"] = round(float(e[f"{d}_td"]) - cut2, 6)
-                            excess = round(excess - cut2, 6)
-                        if cut + cut2 <= 1e-9:
-                            break
-                        fixes.append(f"#{tgt[0].id} {sym} {d} 超认削减 {cut + cut2:g} 手"
-                                     "（多策略合计超柜台，最小认领先减）")
-                        changed_ids.add(tgt[0].id)
 
         # 零认领且柜台有仓：恰有一个策略的合约对含此合约 → 归属（录入实际持仓）
         for sym in sorted(set(counter) | set(owners)):
@@ -804,6 +832,10 @@ class StrategyManager:
                 "warn", f"首次登录持仓对账：{len(fixes)} 处策略账本与柜台不一致，"
                 "已按柜台实际持仓自动对齐（" + "；".join(fixes[:6])
                 + ("…" if len(fixes) > 6 else "") + "）——如与预期不符请在今昨仓管理核对")
+        if snapshot_path:  # 对齐后落盘新基线（下次对账的证据；无修正也落）
+            from faos_app.counter_snapshot import save_snapshot
+
+            save_snapshot(snapshot_path, account, ctp.get_positions())
         return len(fixes)
 
     def recover(self) -> None:

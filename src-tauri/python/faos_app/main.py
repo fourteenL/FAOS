@@ -251,7 +251,13 @@ def _on_ctp_ready(state, ctp, portal) -> None:
                 prev = cur
                 await anyio.sleep(1)
             try:
-                manager.align_ledger_to_counter(ctp)
+                from faos_app.counter_snapshot import load_snapshot
+
+                snap = load_snapshot(default_data_dir(), state.settings.ctp.用户名)
+                manager.align_ledger_to_counter(
+                    ctp, snapshot=snap,
+                    snapshot_path=default_data_dir(),
+                    account=state.settings.ctp.用户名)
             except Exception as e:
                 log(f"FAOS_LEDGER_ALIGN_FAIL {e}")
 
@@ -311,6 +317,12 @@ def main() -> int:
             # portal join 与 vnpy/CTP 非守护线程可能挂住 with 退出，点击 X 后必须保证进程终结
             try:
                 if state.ctp is not None:
+                    # 柜台持仓快照落盘（2026-11-20）：下次首次登录对账的证据基线
+                    # ——柜台相对快照的桶级增减=外部平仓证据，用于桶级证据归因
+                    from faos_app.counter_snapshot import save_snapshot
+
+                    save_snapshot(default_data_dir(), state.settings.ctp.用户名,
+                                  state.ctp.get_positions())
                     state.ctp.shutdown()  # MainEngine.close 正常登出
             except Exception as e:
                 log(f"FAOS_CLEANUP_CTP_FAIL {e}")
