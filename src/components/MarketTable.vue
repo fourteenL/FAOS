@@ -60,16 +60,28 @@ function legPos(row, leg, dir) {
   return v;
 }
 
-// 仓位单元格：非零标红加粗，零仓显示 --
+// 仓位单元格（2026-11-21 用户需求改版：有持仓=整格背景色+黑字加粗，替代文字着色）
+// 背景按策略方向：做空持仓浅红、做多持仓浅绿、锁仓（净 0 双向并存）浅橙中性
 function posCell(row, leg, dir) {
   const v = legPos(row, leg, dir);
-  // 2026-10-19 定稿：按策略方向着色——做空=A空仓/B多仓红、做多=A多仓/B空仓绿；
-  // 锁仓（净 0 双向并存）不加方向色，非零即显
-  const held = row.held_units || 0;
-  const dirCls = held < 0 ? "pos-hold-short" : held > 0 ? "pos-hold-long" : "";
   return { text: v > 0 ? v : "--", hold: v > 0,
-           cls: v > 0 ? ["pos-hold", dirCls] : [] };
+           cls: v > 0 ? ["pos-hold"] : [] };
 }
+
+function cellBg(row, leg, dir) {
+  const v = legPos(row, leg, dir);
+  if (!(v > 0)) return null;
+  const held = row.held_units || 0;
+  if (held < 0) return "#ffccc7";
+  if (held > 0) return "#d9f7be";
+  return "#ffe7ba";
+}
+
+// 单元格背景挂到 td（customCell）——有持仓整格着色，字体色继承黑
+const posCellStyle = (leg, dir) => (record) => {
+  const bg = cellBg(record, leg, dir);
+  return bg ? { style: { background: bg } } : {};
+};
 
 function fmt(v) {
   return v == null ? "--" : Number(v).toFixed(2);
@@ -96,12 +108,12 @@ const columns = computed(() => [
   { title: "A撤单", key: "cancel_a", width: 80, align: "center" },
   { title: "空开", key: "short_open", width: 76, align: "center" },
   { title: "空平", key: "short_cover", width: 76, align: "center" },
-  { title: "A空仓", key: "a_short", width: 64, align: "center" },
-  { title: "B空仓", key: "b_short", width: 64, align: "center" },
+  { title: "A空仓", key: "a_short", width: 64, align: "center", customCell: posCellStyle("a", "short") },
+  { title: "B空仓", key: "b_short", width: 64, align: "center", customCell: posCellStyle("b", "short") },
   { title: "多开", key: "long_open", width: 76, align: "center" },
   { title: "多平", key: "long_cover", width: 76, align: "center" },
-  { title: "A多仓", key: "a_long", width: 64, align: "center" },
-  { title: "B多仓", key: "b_long", width: 64, align: "center" },
+  { title: "A多仓", key: "a_long", width: 64, align: "center", customCell: posCellStyle("a", "long") },
+  { title: "B多仓", key: "b_long", width: 64, align: "center", customCell: posCellStyle("b", "long") },
   { title: "状态", key: "status", width: 130, align: "center" },
   { title: "单份", dataIndex: "single_lots", key: "single_lots", align: "center", width: 70 },
   { title: "总份", dataIndex: "total_lots", key: "total_lots", align: "center", width: 70 },
@@ -218,9 +230,7 @@ const rows = computed(() => {
 .dir-long { color: #389e0d; font-weight: 600; }   /* 做多=绿 */
 .dir-short { color: #cf1322; font-weight: 600; }  /* 做空=红 */
 .dir-both { color: #1677ff; font-weight: 600; }   /* 空多（双向）=蓝 */
-.pos-hold { font-weight: 600; }                 /* 仓位非零加粗 */
-.pos-hold-short { color: #cf1322; }  /* 做空持仓（A空/B多）=红（2026-10-19 定稿） */
-.pos-hold-long { color: #389e0d; }   /* 做多持仓（A多/B空）=绿 */
+.pos-hold { font-weight: 600; color: #000; }      /* 有持仓：黑字加粗（背景色在 td 上，2026-11-21） */
 .mkt-open { color: #389e0d; font-weight: 600; }   /* 交易时段：策略号绿 */
 .mkt-closed { color: #cf1322; font-weight: 600; } /* 休市：策略号红 */
 :deep(td) { font-variant-numeric: tabular-nums; }  /* 等宽数字：位数变化不改变单元格宽度 */
