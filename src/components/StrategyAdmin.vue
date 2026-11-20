@@ -52,6 +52,9 @@ function prefillTargets() {
 
 const SHORTFALL_ZH = { long_today: "多今", long_yd: "多昨", short_today: "空今", short_yd: "空昨" };
 
+// 腿合约短名（去 .SHFE 后缀，2026-11-21 用户需求）
+const legSym = (which) => (legPos.value?.[`leg_${which}`]?.symbol || "--").split(".")[0];
+
 function tgtComplete() {
   return !["A", "B"].some((leg) =>
     TGT_KEYS.some((k) => tgt[leg][k] == null || tgt[leg][k] < 0));
@@ -254,30 +257,29 @@ async function removeStrategy() {
           <span class="tgt-h">今仓</span>
           <span class="tgt-h">昨仓</span>
         </div>
-        <div class="tgt-dir short">做空</div>
+        <div class="tgt-dir short"><span>做空</span><i class="ln"></i></div>
         <div class="tgt-row">
-          <span class="tgt-leg">A腿 {{ legPos?.leg_a?.symbol || "--" }}</span>
+          <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
           <a-input-number v-model:value="tgt.A.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_today')" />
           <a-input-number v-model:value="tgt.A.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_yd')" />
         </div>
         <div class="tgt-row">
-          <span class="tgt-leg">B腿 {{ legPos?.leg_b?.symbol || "--" }}</span>
+          <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
           <a-input-number v-model:value="tgt.B.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_today')" />
           <a-input-number v-model:value="tgt.B.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_yd')" />
         </div>
-        <div class="tgt-dir long">做多</div>
+        <div class="tgt-dir long"><span>做多</span><i class="ln"></i></div>
         <div class="tgt-row">
-          <span class="tgt-leg">A腿 {{ legPos?.leg_a?.symbol || "--" }}</span>
+          <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
           <a-input-number v-model:value="tgt.A.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_today')" />
           <a-input-number v-model:value="tgt.A.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_yd')" />
         </div>
         <div class="tgt-row">
-          <span class="tgt-leg">B腿 {{ legPos?.leg_b?.symbol || "--" }}</span>
+          <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
           <a-input-number v-model:value="tgt.B.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_today')" />
           <a-input-number v-model:value="tgt.B.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_yd')" />
         </div>
         <div class="tgt-btns">
-          <span class="muted">做空/做多全部</span>
           <a-button size="small" @click="saveTargets">修改持仓</a-button>
           <a-button size="small" danger @click="autoCloseAll">自动平仓</a-button>
         </div>
@@ -308,10 +310,11 @@ async function removeStrategy() {
 .tgt-row.tgt-head { font-size: 12px; font-weight: 600; }
 .tgt-h { width: 56px; text-align: center; }
 .tgt-corner { width: 128px; }
-.tgt-leg { width: 128px; font-weight: 600; }
-.tgt-dir { width: 128px; font-weight: 700; font-size: 12px; margin-top: 2px; }
-.tgt-dir.short { color: #cf1322; }
-.tgt-dir.long { color: #389e0d; }
+.tgt-leg { width: 128px; font-weight: 600; padding-left: 12px; box-sizing: border-box; }
+.tgt-dir { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 12px; }
+.tgt-dir .ln { flex: 1; border-top: 1px solid #e8e8e8; }
+.tgt-dir.short span { color: #cf1322; }
+.tgt-dir.long span { color: #389e0d; }
 .tgt-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .tgt-btns .muted { color: #999; font-size: 12px; }
 </style>
