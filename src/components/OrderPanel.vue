@@ -8,6 +8,29 @@ const form = reactive({ open_short: null, close_short: null, open_long: null, cl
 
 const s = computed(() => store.selected);
 
+// 自动开平循环（2026-11-21 用户需求）：勾选后该方向开仓成交自动挂平仓单、
+// 平仓成交再挂开仓单循环；价格未保存/拒单/未全部成交自动断链告警
+const autoCycle = reactive({ short: false, long: false });
+watch(
+  () => [s.value?.id, s.value?.auto_cycle_short, s.value?.auto_cycle_long],
+  () => {
+    autoCycle.short = !!s.value?.auto_cycle_short;
+    autoCycle.long = !!s.value?.auto_cycle_long;
+  },
+  { immediate: true }
+);
+const CYCLE_TIP = "勾选后：开仓成交自动按保存的平仓差价挂平仓单，平仓成交再按开仓差价挂开仓单，循环执行；手动停止/撤单/未全部成交即中断";
+async function saveAutoCycle(side) {
+  try {
+    await store.setConfig(s.value.id, side === "short"
+      ? { auto_cycle_short: autoCycle.short } : { auto_cycle_long: autoCycle.long });
+    message.success(`已${autoCycle[side] ? "开启" : "关闭"}${side === "short" ? "做空" : "做多"}自动开平`);
+  } catch (e) {
+    message.error(String(e));
+    autoCycle[side] = !autoCycle[side];  // 失败回滚显示
+  }
+}
+
 // 成交记录列表（2026-11-07 用户需求：差价信息改列表，多仓多次开平各自看滑点）——
 // 数据源=py://algo 快照（后端补 trigger_price/action/is_close）；只列有成交的，
 // 最新在上（store.algos 最新在前）。上限 50 条（2026-11-19 用户实证：20 条会截掉
@@ -146,7 +169,9 @@ async function doPlace(action, spread, replaceTriggerId) {
       ? `，当前${isShort ? "空开" : "多开"} ${fmtLive(isShort ? cur.value.short_open : cur.value.long_open)}`
       : "";
     message.success(`触发单已挂出：${isShort ? "做空" : "做多"} ${s.value.single_lots} 份，${isShort ? "空开 ≥" : "多开 ≤"} ${spread} 才触发${curTxt}`
-      + `${isShort ? "（填价 ≤ 当前空开即立即触发）" : "（填价 ≥ 当前多开即立即触发）"}`);
+      + `${isShort ? "（填价 ≤ 当前空开即立即触发）" : "（填价 ≥ 当前多开即立即触发）"}`
+      + (autoCycle[isShort ? "short" : "long"]
+        ? `；已开自动开平——成交后自动${isShort ? "挂平仓/平后再开" : "挂平仓/平后再开"}循环（撤单或停止即中断）` : ""));
   } catch (e) {
     message.error(String(e));
   }
@@ -268,7 +293,10 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
   <div v-if="s" class="panel">
     <div class="zones">
       <div class="zone">
-        <div class="zone-title short">做空（卖A买B）</div>
+        <div class="zone-title short">
+          做空（卖A买B）
+          <a-checkbox v-model:checked="autoCycle.short" size="small" class="cycle-ck" :title="CYCLE_TIP" @change="saveAutoCycle('short')">自动开平</a-checkbox>
+        </div>
         <div class="line">
           <label>空开差价</label>
           <a-input-number v-model:value="form.open_short" :step="step" :precision="precision" size="small" style="width: 90px" @change="markDirty('open_short')" />
@@ -287,7 +315,10 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
         </div>
       </div>
       <div class="zone">
-        <div class="zone-title long">做多（买A卖B）</div>
+        <div class="zone-title long">
+          做多（买A卖B）
+          <a-checkbox v-model:checked="autoCycle.long" size="small" class="cycle-ck" :title="CYCLE_TIP" @change="saveAutoCycle('long')">自动开平</a-checkbox>
+        </div>
         <div class="line">
           <label>多开差价</label>
           <a-input-number v-model:value="form.open_long" :step="step" :precision="precision" size="small" style="width: 90px" @change="markDirty('open_long')" />
@@ -341,9 +372,10 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
 .muted { color: #999; font-size: 12px; }
 .zones { display: flex; gap: 12px; }
 .zone { flex: 1; border: 1px solid #f0f0f0; border-radius: 6px; padding: 8px; }
-.zone-title { font-weight: 600; margin-bottom: 6px; }
+.zone-title { font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
 .zone-title.short { color: #cf1322; }
 .zone-title.long { color: #389e0d; }
+.cycle-ck { margin-left: auto; font-weight: 400; font-size: 12px; }
 .line { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
 .cur { font-size: 12px; color: #389e0d; white-space: nowrap; }
 .cur.off { color: #999; }

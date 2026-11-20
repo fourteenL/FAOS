@@ -78,6 +78,11 @@ class Strategy(BaseModel):
     # 结构：{腿裸符号: {long_td, long_yd, short_td, short_yd}}
     leg_book: dict = {}
     book_day: str = ""  # 账本归属交易日（"YYYY-MM-DD"，夜盘 21:00 后归次日）；跨日自动 td→yd
+    # 自动开平循环（2026-11-21 用户需求）：勾选后该方向开仓全部成交 → 自动按
+    # 保存的平仓差价挂平仓单；平仓全部成交 → 自动按保存的开仓差价再挂开仓单；
+    # 循环直到手动停止/撤单/算法未全部成交（断链告警）。方向独立（做空/做多可各自开启）
+    auto_cycle_short: bool = False
+    auto_cycle_long: bool = False
 
     @model_validator(mode="before")
     @classmethod

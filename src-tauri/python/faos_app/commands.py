@@ -120,6 +120,8 @@ class SetConfigBody(IdBody):
     slip_b: Optional[int] = None
     order_type_a: Optional[str] = None
     order_type_b: Optional[str] = None
+    auto_cycle_short: Optional[bool] = None  # 自动开平循环（2026-11-21）
+    auto_cycle_long: Optional[bool] = None
 
 
 class StopDirectionBody(IdBody):
@@ -411,7 +413,9 @@ async def get_login_state(body: Empty, state: Annotated[AppState, State()]) -> L
 async def set_strategy_config(body: SetConfigBody, state: Annotated[AppState, State()]) -> Strategy:
     return _guard(state, lambda: state.manager.set_config(
         body.strategy_id, body.slip_a, body.slip_b, body.order_type_a, body.order_type_b,
-        max_cancels_a=body.max_cancels_a))
+        max_cancels_a=body.max_cancels_a,
+        auto_cycle_short=body.auto_cycle_short,
+        auto_cycle_long=body.auto_cycle_long))
 
 
 @commands.command()

@@ -589,6 +589,56 @@ class SpreadService:
             split[vt] = {"yd": round(yd, 6), "td": round(td, 6)}
         return split, round(send, 6)
 
+    def _auto_cycle_chain(self, s, action, closing: bool, traded: float) -> None:
+        """自动开平接力（2026-11-21 用户需求）：全部成交后自动挂对向单。
+
+        开仓成交 → 按保存的平仓差价挂平仓单（is_close 通道、份数=本次成交、
+        place_trigger 内 clamp 可平、旧同向挂单自动替换）；平仓成交 → 按保存的
+        开仓差价再挂开仓单（份数=单份、总份校验兜底）。价格未保存/拒单 →
+        告警断链（不崩）；链路经 _rearm_fn（=manager.place_trigger）。"""
+        from faos_app.log import log
+
+        if self._rearm_fn is None:
+            return
+        if closing:  # 平仓成交 → 再挂开仓
+            if action == TriggerAction.open_long and s.auto_cycle_short:
+                nxt, price, side_zh = TriggerAction.open_short, s.manual_open_short, "做空"
+            elif action == TriggerAction.open_short and s.auto_cycle_long:
+                nxt, price, side_zh = TriggerAction.open_long, s.manual_open_long, "做多"
+            else:
+                return
+            lots, kind = s.single_lots, "开仓"
+        else:  # 开仓成交 → 自动挂平仓
+            if action == TriggerAction.open_short and s.auto_cycle_short:
+                nxt, price, side_zh = TriggerAction.open_long, s.manual_close_short, "做空"
+            elif action == TriggerAction.open_long and s.auto_cycle_long:
+                nxt, price, side_zh = TriggerAction.open_short, s.manual_close_long, "做多"
+            else:
+                return
+            lots, kind = traded, "平仓"
+        if price is None:
+            log(f"FAOS_AUTO_CYCLE_STOP #{s.id} {s.pair} {kind}差价未设置，自动开平中断")
+            self._push.notice(
+                "warn", f"{s.pair} 自动开平中断：未保存{kind}差价（{side_zh}侧）——"
+                f"请填写{kind}差价后重新启动")
+            return
+        try:
+            old = next((t for t in s.triggers if t.action == nxt), None)
+            self._rearm_fn(s.id, nxt, float(price), lots,
+                           is_close_order=not closing,
+                           replace_trigger_id=old.trigger_id if old else None)
+            log(f"FAOS_AUTO_CYCLE_CHAIN #{s.id} {s.pair} {kind}全部成交，自动挂"
+                f"{('平仓' if not closing else '开仓')}单 {nxt.value}@{price:g}×{lots:g}"
+                "（自动开平循环）")
+            self._push.notice(
+                "info", f"{s.pair} 自动开平：{kind}成交 {traded:g} 份，已自动挂"
+                f"{'平仓' if not closing else '开仓'}单 @差价 {price:g}")
+        except Exception as e:  # 总份满/无可平/风控锁等：告警断链不崩
+            log(f"FAOS_AUTO_CYCLE_STOP #{s.id} {s.pair} 自动挂{kind}对向单被拒：{e}")
+            self._push.notice(
+                "warn", f"{s.pair} 自动开平中断：自动挂{'平仓' if not closing else '开仓'}"
+                f"单被拒（{e}）——处理后如需继续请重新挂单")
+
     def _process_spread_algo(self, item: AlgoItem) -> None:
         # 盘口停滞提醒：算法跑 20 秒一笔未发（count=秒）→ 大概率某腿无双边报价（死腿/收盘）
         if (item.status not in _FINISHED_STATUS and item.count >= 20
@@ -695,6 +745,23 @@ class SpreadService:
                 self._push.notice(
                     "info", f"#{s.id} {s.pair} 平仓已完成，残留的平仓挂单已自动撤销"
                     "（继续平仓请重新点「平仓」按钮）")
+        # 自动开平接力（2026-11-21 用户需求）：该方向勾选「自动开平」时——开仓
+        # 全部成交 → 自动按保存的平仓差价挂平仓单（is_close 通道，份数=本次成交、
+        # clamp 可平）；平仓全部成交 → 自动按保存的开仓差价再挂开仓单（份数=单份）。
+        # 循环直到手动停止/撤单/算法未全部成交（中断告警）；拒单（总份满/无可平）
+        # 告警断链不崩。
+        side_short = (action == TriggerAction.open_short) != bool(closing) if action else None
+        if item.status == Status.ALLTRADED and item.traded_volume > 0 and action is not None:
+            self._auto_cycle_chain(s, action, bool(closing), item.traded_volume)
+        elif side_short is not None and max(item.traded_volume,
+                                            getattr(item, "leg_max_traded", 0) or 0) > 0:
+            auto_on = s.auto_cycle_short if side_short else s.auto_cycle_long
+            if auto_on:  # 有成交但未全部成交：循环断链，防在敞口上继续接力
+                log(f"FAOS_AUTO_CYCLE_STOP #{s.id} {s.pair} 算法未全部成交"
+                    f"（{item.status.value}），自动开平中断")
+                self._push.notice(
+                    "warn", f"{s.pair} 自动开平中断：算法未全部成交（敞口请核对）；"
+                    "处理后如需继续自动开平请重新挂单")
         # 停止/超时路径的部分成交：两腿可能未对冲完（单腿敞口）——点名提醒核对
         # 停止/超时路径的部分成交：两腿可能未对冲完（单腿敞口）——点名提醒核对。
         # 按腿部最大成交判定（2026-10-28：价差口径 traded 两腿取小，A 成交 B 未成交
