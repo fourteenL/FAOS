@@ -257,27 +257,31 @@ async function removeStrategy() {
           <span class="tgt-h">今仓</span>
           <span class="tgt-h">昨仓</span>
         </div>
-        <div class="tgt-dir short"><span>做空</span><i class="ln"></i></div>
-        <div class="tgt-row">
-          <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
-          <a-input-number v-model:value="tgt.A.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_today')" />
-          <a-input-number v-model:value="tgt.A.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_yd')" />
+        <div class="tgt-group short">
+          <div class="grp-tag">做空</div>
+          <div class="tgt-row">
+            <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
+            <a-input-number v-model:value="tgt.A.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_today')" />
+            <a-input-number v-model:value="tgt.A.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'short_yd')" />
+          </div>
+          <div class="tgt-row">
+            <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
+            <a-input-number v-model:value="tgt.B.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_today')" />
+            <a-input-number v-model:value="tgt.B.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_yd')" />
+          </div>
         </div>
-        <div class="tgt-row">
-          <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
-          <a-input-number v-model:value="tgt.B.short_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_today')" />
-          <a-input-number v-model:value="tgt.B.short_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'short_yd')" />
-        </div>
-        <div class="tgt-dir long"><span>做多</span><i class="ln"></i></div>
-        <div class="tgt-row">
-          <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
-          <a-input-number v-model:value="tgt.A.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_today')" />
-          <a-input-number v-model:value="tgt.A.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_yd')" />
-        </div>
-        <div class="tgt-row">
-          <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
-          <a-input-number v-model:value="tgt.B.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_today')" />
-          <a-input-number v-model:value="tgt.B.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_yd')" />
+        <div class="tgt-group long">
+          <div class="grp-tag">做多</div>
+          <div class="tgt-row">
+            <span class="tgt-leg">A腿 {{ legSym("a") }}</span>
+            <a-input-number v-model:value="tgt.A.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_today')" />
+            <a-input-number v-model:value="tgt.A.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('A', 'long_yd')" />
+          </div>
+          <div class="tgt-row">
+            <span class="tgt-leg">B腿 {{ legSym("b") }}</span>
+            <a-input-number v-model:value="tgt.B.long_today" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_today')" />
+            <a-input-number v-model:value="tgt.B.long_yd" :min="0" size="small" style="width: 56px" @change="markTgt('B', 'long_yd')" />
+          </div>
         </div>
         <div class="tgt-btns">
           <a-button size="small" @click="saveTargets">修改持仓</a-button>
@@ -311,10 +315,12 @@ async function removeStrategy() {
 .tgt-h { width: 56px; text-align: center; }
 .tgt-corner { width: 128px; }
 .tgt-leg { width: 128px; font-weight: 600; padding-left: 12px; box-sizing: border-box; }
-.tgt-dir { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 12px; }
-.tgt-dir .ln { flex: 1; border-top: 1px solid #e8e8e8; }
-.tgt-dir.short span { color: #cf1322; }
-.tgt-dir.long span { color: #389e0d; }
+.tgt-group { position: relative; display: flex; flex-direction: column; gap: 4px;
+  margin-top: 12px; padding-top: 2px; border-top: 1px solid #e8e8e8; }
+.grp-tag { position: absolute; top: -8px; left: 0; padding-right: 8px;
+  background: #fff; font-weight: 700; font-size: 12px; line-height: 15px; }
+.tgt-group.short .grp-tag { color: #cf1322; }
+.tgt-group.long .grp-tag { color: #389e0d; }
 .tgt-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .tgt-btns .muted { color: #999; font-size: 12px; }
 </style>
