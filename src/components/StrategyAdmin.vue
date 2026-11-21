@@ -295,12 +295,12 @@ async function removeStrategy() {
 .tgt-row { display: flex; gap: 8px; align-items: center; }
 .tgt-leg { width: 128px; font-weight: 600; }
 .tgt-box { position: relative; display: flex; flex-direction: column; gap: 4px;
-  margin-top: 8px; margin-bottom: 6px; }  /* 上留浮标空间：今仓/昨仓悬在首行上方不占行 */
+  margin-top: 12px; margin-bottom: 6px; }  /* 上留浮标空间：今仓/昨仓悬在首行上方不占行 */
 .tgt-side { width: 14px; text-align: center; font-weight: 700; font-size: 12px; line-height: 22px; }
 .tgt-side.short { color: #cf1322; }
 .tgt-side.long { color: #389e0d; }
-.col-tag { position: absolute; top: -7px; width: 56px; text-align: center;
-  font-size: 11px; color: #666; line-height: 14px; }
+.col-tag { position: absolute; top: -9px; width: 56px; text-align: center;
+  font-size: 11px; color: #666; line-height: 14px; z-index: 2; }  /* 抬高分隔线之上 */
 .col-tag.t { left: 158px; }
 .col-tag.y { left: 222px; }
 .tgt-btns { display: flex; gap: 8px; align-items: center; margin-top: 6px; }

@@ -207,6 +207,6 @@ main.expanding, .ant-layout.expanding {
   font-weight: 600; padding: 8px; background: #fafafa;
   border-bottom: 1px solid #f0f0f0; flex: 0 0 auto;
 }
-.title-sub { font-weight: 400; font-size: 12px; color: #666; margin-left: 8px; }
+.title-sub { margin-left: 8px; }  /* 追加信息与标题同字号同字重（2026-11-21） */
 .pane-scroll { flex: 1 1 auto; overflow: auto; min-height: 0; }
 </style>
