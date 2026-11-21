@@ -18,6 +18,15 @@ export function productOf(s) {
 }
 
 /** 最小变动价位的小数位数（au 0.02 -> 2；ag 1 -> 0）。 */
+// 策略持仓文案（锁仓可见——净额口径下反向开仓后净 0 但双向份并存）；
+// App.vue pane 标题与 StrategyAdmin 共用
+export function holdTxt(row) {
+  const net = row.held_units || 0;
+  const lock = Math.min(row.held_long_units || 0, row.held_short_units || 0);
+  const base = net < 0 ? "空头价差" : net > 0 ? "多头价差" : "无";
+  return `净持仓 ${Math.abs(net)} 份（${base}${lock > 0 ? `，锁仓 ${lock} 份` : ""}）`;
+}
+
 export function tickPrecision(tick) {
   const s = String(tick);
   return s.includes(".") ? s.split(".")[1].length : 0;

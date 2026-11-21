@@ -1,7 +1,7 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from "vue";
 import { message, Modal, notification } from "ant-design-vue";
-import { useAppStore } from "./stores/app.js";
+import { holdTxt, useAppStore } from "./stores/app.js";
 import StatusBanner from "./components/StatusBanner.vue";
 import MarketTable from "./components/MarketTable.vue";
 import StrategyAdmin from "./components/StrategyAdmin.vue";
@@ -161,7 +161,7 @@ watchNotices();
         </template>
         <template #bottom>
           <div class="left-pane">
-            <div class="pane-title">策略管理</div>
+            <div class="pane-title">策略管理<template v-if="store.selected"><span class="title-sub">#{{ store.selected.id }} {{ store.selected.pair }} {{ holdTxt(store.selected) }}</span></template></div>
             <div class="pane-scroll">
               <StrategyAdmin />
             </div>
@@ -207,5 +207,6 @@ main.expanding, .ant-layout.expanding {
   font-weight: 600; padding: 8px; background: #fafafa;
   border-bottom: 1px solid #f0f0f0; flex: 0 0 auto;
 }
+.title-sub { font-weight: 400; font-size: 12px; color: #666; margin-left: 8px; }
 .pane-scroll { flex: 1 1 auto; overflow: auto; min-height: 0; }
 </style>

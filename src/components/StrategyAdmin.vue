@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { message } from "ant-design-vue";
 import { STATUS_ZH, useAppStore } from "../stores/app.js";
+import { holdTxt } from "../stores/app.js";
 import { marketClock } from "../utils/market_open.js";
 
 const store = useAppStore();
@@ -15,13 +16,7 @@ const risk = reactive({ max_cancels_a: 2000 });
 const lots = reactive({ single: 1, total: 10 });
 const legPos = ref(null);  // A/B 腿持仓快照（今昨拆分，10s 轮询）
 
-// 持仓文案（2026-10-20：锁仓可见——净额口径下反向开仓后净 0 但双向份并存）
-function holdTxt(row) {
-  const net = row.held_units || 0;
-  const lock = Math.min(row.held_long_units || 0, row.held_short_units || 0);
-  const base = net < 0 ? "空头价差" : net > 0 ? "多头价差" : "无";
-  return `净持仓 ${Math.abs(net)} 份（${base}${lock > 0 ? `，锁仓 ${lock} 份` : ""}）`;
-}
+// holdTxt 改 stores/app.js 共用导出（App pane 标题同源）
 // 今昨仓管理（2026-11-12 用户定稿改版）——
 // 「修改持仓」=把输入值直接写入策略今昨账本（不发委托，保存即生效：策略行
 // 持仓列/价差份数随两腿取小重算即时反映；对齐无限易实际持仓的录入/纠错用）；
@@ -201,12 +196,6 @@ async function removeStrategy() {
 <template>
   <div class="admin">
     <template v-if="s">
-      <div class="head">
-        <span class="sid" :class="market.value ? 'mkt-open' : 'mkt-closed'">策略号 #{{ s.id }}</span>
-        <span class="pair">{{ s.pair }}</span>
-        <span class="muted">{{ holdTxt(s) }}</span>
-      </div>
-
       <div class="row2">
         <a-popconfirm title="删除该策略并退订行情？" @confirm="removeStrategy">
           <a-button danger size="small">行情删除</a-button>
@@ -293,12 +282,8 @@ async function removeStrategy() {
 
 <style scoped>
 .admin { padding: 8px; }
-.head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.sid { font-weight: 700; font-size: 15px; }
 .mkt-open { color: #389e0d; }
 .mkt-closed { color: #cf1322; }
-.pair { font-family: monospace; }
-.muted { color: #999; font-size: 12px; }
 .row2 { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; }
 .status { color: #666; font-size: 12px; }
 .div { margin: 10px 0 6px; font-size: 12px; }
@@ -309,7 +294,8 @@ async function removeStrategy() {
 .tgt-table { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .tgt-row { display: flex; gap: 8px; align-items: center; }
 .tgt-leg { width: 128px; font-weight: 600; }
-.tgt-box { position: relative; display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.tgt-box { position: relative; display: flex; flex-direction: column; gap: 4px;
+  margin-top: 8px; margin-bottom: 6px; }  /* 上留浮标空间：今仓/昨仓悬在首行上方不占行 */
 .tgt-side { width: 14px; text-align: center; font-weight: 700; font-size: 12px; line-height: 22px; }
 .tgt-side.short { color: #cf1322; }
 .tgt-side.long { color: #389e0d; }
