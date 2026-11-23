@@ -1,9 +1,8 @@
 {
- "updated_at": "2026-11-12",
+ "updated_at": "2026-11-21",
  "products": {
   "ad": {
    "contracts": [
-    "ad2611.SHFE",
     "ad2612.SHFE",
     "ad2701.SHFE",
     "ad2702.SHFE",
@@ -14,13 +13,13 @@
     "ad2707.SHFE",
     "ad2708.SHFE",
     "ad2709.SHFE",
-    "ad2710.SHFE"
+    "ad2710.SHFE",
+    "ad2711.SHFE"
    ],
    "dominant": "ad2612"
   },
   "ag": {
    "contracts": [
-    "ag2611.SHFE",
     "ag2612.SHFE",
     "ag2701.SHFE",
     "ag2702.SHFE",
@@ -31,13 +30,13 @@
     "ag2707.SHFE",
     "ag2708.SHFE",
     "ag2709.SHFE",
-    "ag2710.SHFE"
+    "ag2710.SHFE",
+    "ag2711.SHFE"
    ],
-   "dominant": "ag2612"
+   "dominant": "ag2702"
   },
   "al": {
    "contracts": [
-    "al2611.SHFE",
     "al2612.SHFE",
     "al2701.SHFE",
     "al2702.SHFE",
@@ -48,13 +47,13 @@
     "al2707.SHFE",
     "al2708.SHFE",
     "al2709.SHFE",
-    "al2710.SHFE"
+    "al2710.SHFE",
+    "al2711.SHFE"
    ],
    "dominant": "al2612"
   },
   "ao": {
    "contracts": [
-    "ao2611.SHFE",
     "ao2612.SHFE",
     "ao2701.SHFE",
     "ao2702.SHFE",
@@ -65,26 +64,26 @@
     "ao2707.SHFE",
     "ao2708.SHFE",
     "ao2709.SHFE",
-    "ao2710.SHFE"
+    "ao2710.SHFE",
+    "ao2711.SHFE"
    ],
    "dominant": "ao2612"
   },
   "au": {
    "contracts": [
-    "au2611.SHFE",
     "au2612.SHFE",
     "au2701.SHFE",
     "au2702.SHFE",
     "au2704.SHFE",
     "au2706.SHFE",
     "au2708.SHFE",
-    "au2710.SHFE"
+    "au2710.SHFE",
+    "au2712.SHFE"
    ],
-   "dominant": "au2612"
+   "dominant": "au2702"
   },
   "br": {
    "contracts": [
-    "br2611.SHFE",
     "br2612.SHFE",
     "br2701.SHFE",
     "br2702.SHFE",
@@ -95,13 +94,13 @@
     "br2707.SHFE",
     "br2708.SHFE",
     "br2709.SHFE",
-    "br2710.SHFE"
+    "br2710.SHFE",
+    "br2711.SHFE"
    ],
    "dominant": "br2612"
   },
   "bu": {
    "contracts": [
-    "bu2611.SHFE",
     "bu2612.SHFE",
     "bu2701.SHFE",
     "bu2702.SHFE",
@@ -113,6 +112,7 @@
     "bu2708.SHFE",
     "bu2709.SHFE",
     "bu2710.SHFE",
+    "bu2711.SHFE",
     "bu2712.SHFE",
     "bu2803.SHFE",
     "bu2806.SHFE",
@@ -122,7 +122,6 @@
   },
   "cu": {
    "contracts": [
-    "cu2611.SHFE",
     "cu2612.SHFE",
     "cu2701.SHFE",
     "cu2702.SHFE",
@@ -133,7 +132,8 @@
     "cu2707.SHFE",
     "cu2708.SHFE",
     "cu2709.SHFE",
-    "cu2710.SHFE"
+    "cu2710.SHFE",
+    "cu2711.SHFE"
    ],
    "dominant": "cu2612"
   },
@@ -156,7 +156,6 @@
   },
   "hc": {
    "contracts": [
-    "hc2611.SHFE",
     "hc2612.SHFE",
     "hc2701.SHFE",
     "hc2702.SHFE",
@@ -167,13 +166,13 @@
     "hc2707.SHFE",
     "hc2708.SHFE",
     "hc2709.SHFE",
-    "hc2710.SHFE"
+    "hc2710.SHFE",
+    "hc2711.SHFE"
    ],
    "dominant": "hc2612"
   },
   "ni": {
    "contracts": [
-    "ni2611.SHFE",
     "ni2612.SHFE",
     "ni2701.SHFE",
     "ni2702.SHFE",
@@ -184,13 +183,13 @@
     "ni2707.SHFE",
     "ni2708.SHFE",
     "ni2709.SHFE",
-    "ni2710.SHFE"
+    "ni2710.SHFE",
+    "ni2711.SHFE"
    ],
-   "dominant": "ni2611"
+   "dominant": "ni2612"
   },
   "op": {
    "contracts": [
-    "op2611.SHFE",
     "op2612.SHFE",
     "op2701.SHFE",
     "op2702.SHFE",
@@ -201,13 +200,13 @@
     "op2707.SHFE",
     "op2708.SHFE",
     "op2709.SHFE",
-    "op2710.SHFE"
+    "op2710.SHFE",
+    "op2711.SHFE"
    ],
    "dominant": "op2612"
   },
   "pb": {
    "contracts": [
-    "pb2611.SHFE",
     "pb2612.SHFE",
     "pb2701.SHFE",
     "pb2702.SHFE",
@@ -218,13 +217,13 @@
     "pb2707.SHFE",
     "pb2708.SHFE",
     "pb2709.SHFE",
-    "pb2710.SHFE"
+    "pb2710.SHFE",
+    "pb2711.SHFE"
    ],
    "dominant": "pb2612"
   },
   "rb": {
    "contracts": [
-    "rb2611.SHFE",
     "rb2612.SHFE",
     "rb2701.SHFE",
     "rb2702.SHFE",
@@ -235,13 +234,13 @@
     "rb2707.SHFE",
     "rb2708.SHFE",
     "rb2709.SHFE",
-    "rb2710.SHFE"
+    "rb2710.SHFE",
+    "rb2711.SHFE"
    ],
    "dominant": "rb2612"
   },
   "ru": {
    "contracts": [
-    "ru2611.SHFE",
     "ru2701.SHFE",
     "ru2703.SHFE",
     "ru2704.SHFE",
@@ -250,13 +249,13 @@
     "ru2707.SHFE",
     "ru2708.SHFE",
     "ru2709.SHFE",
-    "ru2710.SHFE"
+    "ru2710.SHFE",
+    "ru2711.SHFE"
    ],
-   "dominant": "ru2611"
+   "dominant": "ru2701"
   },
   "sn": {
    "contracts": [
-    "sn2611.SHFE",
     "sn2612.SHFE",
     "sn2701.SHFE",
     "sn2702.SHFE",
@@ -267,13 +266,13 @@
     "sn2707.SHFE",
     "sn2708.SHFE",
     "sn2709.SHFE",
-    "sn2710.SHFE"
+    "sn2710.SHFE",
+    "sn2711.SHFE"
    ],
    "dominant": "sn2612"
   },
   "sp": {
    "contracts": [
-    "sp2611.SHFE",
     "sp2612.SHFE",
     "sp2701.SHFE",
     "sp2702.SHFE",
@@ -284,13 +283,13 @@
     "sp2707.SHFE",
     "sp2708.SHFE",
     "sp2709.SHFE",
-    "sp2710.SHFE"
+    "sp2710.SHFE",
+    "sp2711.SHFE"
    ],
    "dominant": "sp2612"
   },
   "ss": {
    "contracts": [
-    "ss2611.SHFE",
     "ss2612.SHFE",
     "ss2701.SHFE",
     "ss2702.SHFE",
@@ -301,13 +300,13 @@
     "ss2707.SHFE",
     "ss2708.SHFE",
     "ss2709.SHFE",
-    "ss2710.SHFE"
+    "ss2710.SHFE",
+    "ss2711.SHFE"
    ],
    "dominant": "ss2612"
   },
   "wr": {
    "contracts": [
-    "wr2611.SHFE",
     "wr2612.SHFE",
     "wr2701.SHFE",
     "wr2702.SHFE",
@@ -318,13 +317,13 @@
     "wr2707.SHFE",
     "wr2708.SHFE",
     "wr2709.SHFE",
-    "wr2710.SHFE"
+    "wr2710.SHFE",
+    "wr2711.SHFE"
    ],
    "dominant": "wr2612"
   },
   "zn": {
    "contracts": [
-    "zn2611.SHFE",
     "zn2612.SHFE",
     "zn2701.SHFE",
     "zn2702.SHFE",
@@ -335,7 +334,8 @@
     "zn2707.SHFE",
     "zn2708.SHFE",
     "zn2709.SHFE",
-    "zn2710.SHFE"
+    "zn2710.SHFE",
+    "zn2711.SHFE"
    ],
    "dominant": "zn2612"
   }
