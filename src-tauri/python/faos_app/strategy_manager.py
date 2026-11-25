@@ -447,7 +447,8 @@ class StrategyManager:
                       lots: Optional[float] = None, companion_spread: Optional[float] = None,
                       replace_trigger_id: Optional[str] = None,
                       is_close_order: bool = False,
-                      timeout_rearm: int = 0) -> Trigger:
+                      timeout_rearm: int = 0,
+                      skip_pair_check: bool = False) -> Trigger:
         """挂触发单；被拒（重复/超总份/无持仓等）时写 FAOS_TRIGGER_REJECT 日志再抛出。
 
         2026-10-13 实测教训：用户平仓被拒但 faos.log 无痕迹，问题无法定位——
@@ -455,7 +456,8 @@ class StrategyManager:
         修改挂单价场景（净敞口按新旧差值计）。"""
         try:
             return self._place_trigger(strategy_id, action, spread, lots, companion_spread,
-                                       replace_trigger_id, is_close_order, timeout_rearm)
+                                       replace_trigger_id, is_close_order, timeout_rearm,
+                                       skip_pair_check)
         except ValueError as e:
             from faos_app.log import log
 
@@ -470,7 +472,8 @@ class StrategyManager:
                        lots: Optional[float] = None, companion_spread: Optional[float] = None,
                        replace_trigger_id: Optional[str] = None,
                        is_close_order: bool = False,
-                       timeout_rearm: int = 0) -> Trigger:
+                       timeout_rearm: int = 0,
+                       skip_pair_check: bool = False) -> Trigger:
         s = self._require(strategy_id)
         if self._close_risk_locked:
             raise ValueError("临近收盘/休市（风控锁），时点前暂不接受新挂单，时点后自动恢复")
@@ -558,8 +561,13 @@ class StrategyManager:
             # 配对校验只约束开仓配对（2026-10-28 用户需求）；**平仓通道不校验**
             # （2026-11-02 用户实证：旧仓 97 开、价差跌到 -99 止损平仓被「多开必须
             # 小于多平」拦死——平仓是既有持仓的退出，止盈止损由用户自主决定；
-            # 填错方向顶多不触发，按持仓 clamp 无敞口风险）
-            _validate_price_pair(new_open, new_close, side_zh)
+            # 填错方向顶多不触发，按持仓 clamp 无敞口风险）。
+            # **自动开平接力不校验**（skip_pair_check，2026-11-24 用户实证：第一手
+            # 开 -2 平 -9 后改第二手 开 3 平 2.5，平仓成交后链挂开仓单被「空开 -1
+            # 不高于空平 2.5」拦死断链、剩 3 手空仓无人管——循环是用户明确开启的
+            # 既定策略，每手价差本就人工填写，程序不猜盈亏）
+            if not skip_pair_check:
+                _validate_price_pair(new_open, new_close, side_zh)
         # 平仓单只写平价字段（含平仓通道反向单与原生 close_* 动作）
         # 哨兵价不落策略价差（2026-11-11 用户实证：±999/±9999 立即触发/测试单
         # 会把人工保存的差价冲掉，之后输入框与表格列显示的都是哨兵值）

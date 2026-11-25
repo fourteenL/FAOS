@@ -626,7 +626,8 @@ class SpreadService:
             old = next((t for t in s.triggers if t.action == nxt), None)
             self._rearm_fn(s.id, nxt, float(price), lots,
                            is_close_order=not closing,
-                           replace_trigger_id=old.trigger_id if old else None)
+                           replace_trigger_id=old.trigger_id if old else None,
+                           skip_pair_check=True)  # 自动循环接力不校验配对（2026-11-24 实证断链）
             log(f"FAOS_AUTO_CYCLE_CHAIN #{s.id} {s.pair} {kind}全部成交，自动挂"
                 f"{('平仓' if not closing else '开仓')}单 {nxt.value}@{price:g}×{lots:g}"
                 "（自动开平循环）")
