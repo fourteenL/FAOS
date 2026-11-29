@@ -21,3 +21,4 @@ progress.md
 src-tauri/dist-settings/
 faos-*.log
 .mimosa/
+README-server.md
