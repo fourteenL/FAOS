@@ -831,19 +831,32 @@ class StrategyManager:
         from faos_app.leg_book import recompute_held_units
 
         for s in strategies:
-            if s.id not in changed_ids:
+            need = s.id in changed_ids
+            if not need and not (s.held_long_units or s.held_short_units):
+                # 账本漂移自愈（2026-11-30 用户实证「有仓平不出/平仓按钮灰」）：
+                # held 双向均为 0 但自身两腿账本可配对——历史上被错误裁剪（旧
+                # clamp 两腿同向取小公式）或云端旧数据写过 0。上面的对齐已保证
+                # 账本不超柜台，按两腿账本重算补回即为物理有效值；held 非 0 的
+                # 策略不参与（持有份唯一事实源=自身成交账本，drift 由对账告警）。
+                need = True
+            if not need:
                 continue
-            recompute_held_units(s, str(s.leg_a).split(".")[0], str(s.leg_b).split(".")[0])
-            self._store.update(s)
-            self._push.strategy(s)
+            if recompute_held_units(s, str(s.leg_a).split(".")[0],
+                                    str(s.leg_b).split(".")[0]):
+                self._store.update(s)
+                self._push.strategy(s)
+                if s.id not in changed_ids:
+                    fixes.append(f"#{s.id} {s.pair} 价差份按两腿账本恢复 "
+                                 f"多{s.held_long_units:g}/空{s.held_short_units:g}"
+                                 f"（账本自愈）")
         if fixes:
             from faos_app.log import log
 
             log(f"FAOS_LEDGER_ALIGNED {len(fixes)} 条：" + "、".join(fixes)
-                + "（首次登录对账：持仓以柜台账本为准）")
+                + "（首次登录对账：柜台为准+两腿账本自愈）")
             self._push.notice(
                 "warn", f"首次登录持仓对账：{len(fixes)} 处策略账本与柜台不一致，"
-                "已按柜台实际持仓自动对齐（" + "；".join(fixes[:6])
+                "已按柜台实际持仓/自身两腿账本自动对齐（" + "；".join(fixes[:6])
                 + ("…" if len(fixes) > 6 else "") + "）——如与预期不符请在今昨仓管理核对")
         if snapshot_path:  # 对齐后落盘新基线（下次对账的证据；无修正也落）
             from faos_app.counter_snapshot import save_snapshot
@@ -934,12 +947,15 @@ class StrategyManager:
             a_row = book.get(vt_symbol_of(s.leg_a))
             b_row = book.get(vt_symbol_of(s.leg_b))
             tot = lambda row, d: row.get(f"{d}_today", 0) + row.get(f"{d}_yd", 0)
-            # 价差份的物理上限：多头价差需两腿都「多」、空头价差需两腿都「空」（A/B 取小）；
+            # 价差份的物理上限：**两腿异向才是有效配对**（多头价差=A多+B空、
+            # 空头价差=A空+B多，与 account_close_pool/leg_book.recompute_held_units
+            # 同一口径；旧实现按两腿同向取小 min(A空,B空)，把两腿异向的有效仓
+            # 恒定裁成 0——2026-11-30 实证 au2702&au2612 A空3+B多3 → 空头 3→0）；
             # 任一腿在柜台 book 缺行（数据未知）→ 该方向 cap 视为未知，不裁
             long_cap = None if (a_row is None or b_row is None) \
-                else min(tot(a_row, "long"), tot(b_row, "long"))
+                else min(tot(a_row, "long"), tot(b_row, "short"))
             short_cap = None if (a_row is None or b_row is None) \
-                else min(tot(a_row, "short"), tot(b_row, "short"))
+                else min(tot(a_row, "short"), tot(b_row, "long"))
             for field, cap, label in (
                 ("held_long_units", long_cap, "多"),
                 ("held_short_units", short_cap, "空"),
