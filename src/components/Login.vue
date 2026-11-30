@@ -187,7 +187,7 @@ async function doLogin() {
       <div class="sub-line"></div>
       <a-form layout="vertical" class="form">
         <a-form-item label="CTP 账号">
-          <a-input v-model:value="form.ctp_account" placeholder="投资者代码，如 261518" size="large" @pressEnter="doLogin()" />
+          <a-input v-model:value="form.ctp_account" placeholder="CTP 投资者代码" size="large" @pressEnter="doLogin()" />
         </a-form-item>
         <a-form-item label="CTP 密码">
           <a-input-password v-model:value="form.ctp_password" placeholder="CTP 密码" size="large" @pressEnter="doLogin()" />

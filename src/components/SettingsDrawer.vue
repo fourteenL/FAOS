@@ -92,7 +92,7 @@ async function save() {
       <div class="modal-body">
         <a-spin :spinning="loading">
           <a-form layout="vertical">
-            <a-divider orientation="left" plain>CTP 交易（SimNow）</a-divider>
+            <a-divider orientation="left" plain>CTP 交易</a-divider>
             <div class="grid2">
               <a-form-item label="用户名"><a-input v-model:value="form.ctp['用户名']" /></a-form-item>
               <a-form-item label="密码">
@@ -117,16 +117,17 @@ async function save() {
               <a-form-item label="超时停止（秒）"><a-input-number v-model:value="form.algo.timeout" :min="10" style="width: 100%" /></a-form-item>
               <a-form-item label="收盘/休市前风控（秒，0=关）"><a-input-number v-model:value="form.algo.close_risk_seconds" :min="0" :max="600" style="width: 100%" /></a-form-item>
               <a-form-item label="行情停滞阈值（秒）"><a-input-number v-model:value="form.algo.stale_seconds" :min="5" :max="300" style="width: 100%" /></a-form-item>
-              <a-divider orientation="left" plain style="margin: 4px 0">交易时段表（各时段收盘前风控；end 可填「次日 1:00」）</a-divider>
-              <div v-for="(sess, i) in form.algo.market_sessions" :key="i" class="sess-row">
-                <a-input v-model:value="sess.name" placeholder="名称" style="width: 96px" size="small" />
-                <a-input v-model:value="sess.start" placeholder="09:00" style="width: 64px" size="small" />
-                <span>→</span>
-                <a-input v-model:value="sess.end" placeholder="10:15 / 次日 1:00" style="width: 110px" size="small" />
-                <a @click="removeSession(i)" style="color: #cf1322">删</a>
-              </div>
-              <a-button size="small" style="margin-top: 4px" @click="addSession">+ 添加时段</a-button>
             </div>
+
+            <a-divider orientation="left" plain>交易时段表（各时段收盘前风控；end 可填「次日 1:00」）</a-divider>
+            <div v-for="(sess, i) in form.algo.market_sessions" :key="i" class="sess-row">
+              <a-input v-model:value="sess.name" placeholder="名称" style="width: 96px" size="small" />
+              <a-input v-model:value="sess.start" placeholder="09:00" style="width: 64px" size="small" />
+              <span>→</span>
+              <a-input v-model:value="sess.end" placeholder="10:15 / 次日 1:00" style="width: 110px" size="small" />
+              <a @click="removeSession(i)" style="color: #cf1322">删</a>
+            </div>
+            <a-button size="small" style="margin-top: 4px" @click="addSession">+ 添加时段</a-button>
 
             <a-divider orientation="left" plain>日志</a-divider>
             <div class="grid2">

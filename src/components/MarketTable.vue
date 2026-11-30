@@ -239,6 +239,7 @@ const rows = computed(() => {
   background: #fafafa; box-shadow: 0 1px 0 #f0f0f0;
 }
 .bar { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.muted { padding-left: 6px; }
 .tg { border: 1px solid #d9d9d9; background: #fff; border-radius: 4px; font-size: 12px;
   padding: 1px 8px; cursor: pointer; }
 .tg.on { color: #1677ff; border-color: #1677ff; }

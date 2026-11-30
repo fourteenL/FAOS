@@ -40,7 +40,7 @@ async function connectCtp() {
   <div class="banner">
     <slot name="actions" />
     <span class="item">
-      <span class="dot" :style="{ background: ctpColor }" /> CTP(SimNow)：{{ ZH_ALL[store.ctpState] || store.ctpState }}
+      <span class="dot" :style="{ background: ctpColor }" /> CTP：{{ ZH_ALL[store.ctpState] || store.ctpState }}
       <span v-if="store.ctpStep && store.ctpState !== 'ready'" class="step">{{ store.ctpStep }}…</span>
       <span v-if="waitText" class="wait" title="从本轮连接开始累计；就绪/断开清零">已等 {{ waitText }}</span>
       <span v-if="stallHint" class="step" title="SimNow 前置拥堵时登录需数分钟属正常，程序会自动重连（最多 3 次）；频繁退出重开会留会话残留更难连上">拥堵属正常·请耐心等待勿重启</span>
