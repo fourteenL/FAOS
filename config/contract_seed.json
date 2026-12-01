@@ -1,5 +1,5 @@
 {
- "updated_at": "2026-11-21",
+ "updated_at": "2026-11-29",
  "products": {
   "ad": {
    "contracts": [
@@ -33,7 +33,7 @@
     "ag2710.SHFE",
     "ag2711.SHFE"
    ],
-   "dominant": "ag2612"
+   "dominant": "ag2701"
   },
   "al": {
    "contracts": [
