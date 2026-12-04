@@ -41,6 +41,20 @@ def _is_delivery_month(symbol: str) -> bool:
     return ym == (today.year, today.month)
 
 
+def _has_position(s) -> bool:
+    """策略是否有持仓记录：价差份或两腿账本任一桶非 0（手录/单腿残留均计入）。
+
+    2026-12-05 用户需求（12-02 实证 #53）：交割月/非法合约的**自动清理只处理
+    空策略**——有持仓的策略一旦被删，仓位在 FAOS 侧失管（只能重建策略+手录）。"""
+    if (s.held_long_units or 0) > 1e-9 or (s.held_short_units or 0) > 1e-9:
+        return True
+    for entry in (s.leg_book or {}).values():
+        for k in ("long_td", "long_yd", "short_td", "short_yd"):
+            if (entry.get(k, 0) or 0) > 1e-9:
+                return True
+    return False
+
+
 _SENTINEL_ABS = 999  # 「立即触发」哨兵价阈值（±999/±9999）：跳过配对校验
 
 
@@ -899,7 +913,16 @@ class StrategyManager:
                 s.status = StrategyStatus.armed if s.triggers else StrategyStatus.active
                 changed = True
             if _is_delivery_month(s.leg_a) or _is_delivery_month(s.leg_b):
-                # 存量死腿组合（当月交割腿，盘口枯竭价差无法合成）——启动即清理
+                if _has_position(s):
+                    # 有持仓不删（2026-12-05 用户需求，12-02 #53 实证）：死腿确实
+                    # 无法成交，但持仓记录必须保留——手动平仓后「修改持仓」对齐/删除
+                    self._push.notice(
+                        "warn",
+                        f"策略 #{s.id} {s.pair} 含当月交割合约（盘口枯竭，无法成交）"
+                        "但有持仓——已保留；请在无限易手动平仓后于「修改持仓」对齐"
+                        "（或删除该策略）")
+                    continue
+                # 存量死腿组合（无持仓，当月交割腿盘口枯竭价差无法合成）——启动即清理
                 for hook in self.on_stop_hooks:
                     hook(s)
                 self._store.remove(s.id)
@@ -909,6 +932,14 @@ class StrategyManager:
                     "如需该品种请重新订阅（新版自动剔除死腿月份）")
                 continue
             if not (_valid_symbol(s.leg_a) and _valid_symbol(s.leg_b)):
+                if _has_position(s):
+                    # 有持仓不删（同交割月口径）：非法合约号永无行情，但持仓记录
+                    # 保留供手动处理
+                    self._push.notice(
+                        "warn",
+                        f"策略 #{s.id} {s.pair} 合约号无效（永无行情）但有持仓——"
+                        "已保留，请手动处理")
+                    continue
                 # 存量非法合约号（裸月号无品种前缀，永无行情）——启动即清理（2026-10-13 实测踩坑）
                 self._store.remove(s.id)
                 self._push.strategy_deleted(s.id)
