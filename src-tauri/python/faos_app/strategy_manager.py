@@ -457,6 +457,36 @@ class StrategyManager:
 
     # -- 触发单 ---------------------------------------------------------------
 
+    def save_manual_prices(self, strategy_id: int, open_short=None, close_short=None,
+                           open_long=None, close_long=None) -> Strategy:
+        """保存人工差价（不下单、不动触发单）——「修改」按钮在无在途挂单时的通道。
+
+        2026-12-08 用户实证：差价的唯一持久化途径曾是「成功挂/改单」，无挂单点
+        修改只弹警告不保存（12-07 日志 3 次配对校验拒单价格未落库）。现在保存
+        =记录用户意图：**不做开平配对校验**（配对只在挂单时约束）；哨兵价不落
+        （与 place_trigger 同口径，±999 立即触发测试价不冲掉人工价）。"""
+        s = self._require(strategy_id)
+        changed = False
+        for val, field in ((open_short, "manual_open_short"),
+                           (close_short, "manual_close_short"),
+                           (open_long, "manual_open_long"),
+                           (close_long, "manual_close_long")):
+            if val is None:
+                continue  # 未填字段不动（部分保存）
+            if abs(float(val)) >= _SENTINEL_ABS:
+                continue  # 哨兵价不落盘（测试/立即触发单不冲掉人工价差）
+            setattr(s, field, float(val))
+            changed = True
+        if changed:
+            from faos_app.log import log
+
+            log(f"FAOS_OP #{strategy_id} {s.pair} 保存差价（未下单）"
+                f" 空开={s.manual_open_short} 空平={s.manual_close_short}"
+                f" 多开={s.manual_open_long} 多平={s.manual_close_long}")
+            self._store.update(s)
+            self._push.strategy(s)
+        return s
+
     def place_trigger(self, strategy_id: int, action: TriggerAction, spread: float,
                       lots: Optional[float] = None, companion_spread: Optional[float] = None,
                       replace_trigger_id: Optional[str] = None,

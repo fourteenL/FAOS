@@ -70,6 +70,14 @@ class CancelTriggerBody(IdBody):
     trigger_id: str
 
 
+class SavePricesBody(IdBody):
+    """保存人工差价（不下单）：修改按钮在无在途挂单时走此通道（2026-12-08）。"""
+    open_short: Optional[float] = None
+    close_short: Optional[float] = None
+    open_long: Optional[float] = None
+    close_long: Optional[float] = None
+
+
 class LegBody(IdBody):
     leg: str  # "A" | "B"
 
@@ -325,6 +333,14 @@ async def place_trigger(body: PlaceTriggerBody, state: Annotated[AppState, State
 @commands.command()
 async def cancel_trigger(body: CancelTriggerBody, state: Annotated[AppState, State()]) -> Strategy:
     return _guard(state, lambda: state.manager.cancel_trigger(body.strategy_id, body.trigger_id))
+
+
+@commands.command()
+async def save_prices(body: SavePricesBody, state: Annotated[AppState, State()]) -> Strategy:
+    """保存人工差价（不下单）——修改按钮无在途挂单时的通道（2026-12-08）。"""
+    return _guard(state, lambda: state.manager.save_manual_prices(
+        body.strategy_id, open_short=body.open_short, close_short=body.close_short,
+        open_long=body.open_long, close_long=body.close_long))
 
 
 @commands.command()

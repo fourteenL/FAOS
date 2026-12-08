@@ -183,6 +183,12 @@ export const useAppStore = defineStore("app", {
     async placeTrigger(id, body) {
       return call("place_trigger", { strategy_id: id, ...body });
     },
+    async savePrices(id, prices) {
+      // 保存人工差价（不下单）：修改按钮无在途挂单时的通道（2026-12-08）
+      const s = await call("save_prices", { strategy_id: id, ...prices });
+      this.upsertStrategy(s);
+      return s;
+    },
     async cancelTrigger(id, triggerId) {
       const s = await call("cancel_trigger", { strategy_id: id, trigger_id: triggerId });
       this.upsertStrategy(s);

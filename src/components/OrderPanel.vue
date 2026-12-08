@@ -123,9 +123,28 @@ const stopDisabled = (side) => {
       const sideLive = (st.triggers || []).some((t) => sideOfAction(t.action) === side);
       return !sideLive && st.active_algos.length === 0;
 };
-const openTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action);
+// 普通开仓挂单（启动/修改的对象）——**排除平仓通道单**：平仓单只由「平仓」按钮
+// 替换，修改误碰会把 is_close 改成普通开仓（faos-2026-12-07.log 09:15:38 实证：
+// PLACED open_long@-1.14 无平仓通道标记 + 撤销 open_long@-0.92（平仓通道））
+const openTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action && !t.is_close);
+const anyTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action);
 
 const OPEN_INPUT = { open_short: "open_short", open_long: "open_long" };
+const COMPANION_INPUT = { open_short: "close_short", open_long: "close_long" };
+
+// 只保存差价（不下单）——修改按钮在该方向无在途普通开仓单时走此通道
+// （2026-12-08 用户实证「点修改价格没保存」：旧实现无挂单只警告、价格不落库）
+async function savePricesOnly(action) {
+  const openField = OPEN_INPUT[action];
+  const closeField = COMPANION_INPUT[action];
+  const body = {};
+  body[openField] = form[openField] ?? undefined;
+  if (form[closeField] != null) body[closeField] = form[closeField];
+  await store.savePrices(s.value.id, body);
+  dirty.delete(openField);
+  dirty.delete(closeField);
+  message.success("差价已保存（该方向无在途挂单，未下单）");
+}
 
 // 平仓等待可视化（2026-10-24）：本策略平仓单挂出后的状态文案——
 // 等待成交时长（created_at 起算）+ 超时自动重挂次数（rearm_count）
@@ -163,6 +182,7 @@ async function doPlace(action, spread, replaceTriggerId) {
       replace_trigger_id: replaceTriggerId ?? undefined,
     });
     dirty.delete(action);  // 下单确认：该字段恢复跟随（显示挂单价）
+    dirty.delete(COMPANION_INPUT[action]);  // 伴随平仓价同批保存：恢复跟随保存价
     // 触发条件随单教学（2026-10-15 夜盘实证：空开填 1000 永不触发——方向搞反）
     const isShort = action === "open_short";
     const curTxt = cur.value?.live
@@ -190,12 +210,19 @@ async function start(action) {
     message.warning(`已有未触发的${which}开仓挂单，请用「修改」改价或先「停止」`);
     return;
   }
+  if (anyTriggerOf(action)) {
+    // 同 action 还有平仓通道单（平仓单共用开仓动作方向）：先等成交/停止平仓
+    message.warning("该方向有平仓在途单，请等平仓成交或先「停止平仓」再启动");
+    return;
+  }
   await doPlace(action, spread);
 }
 
 // 修改：改价 = 先按新价挂替换单（replace 豁免净额校验——持满仓也能改自己挂单的价），
 // 成功后再撤旧单。2026-11-19 用户实证「突然重新开仓」：挂单已触发成交后再点修改，
-// 旧实现静默变成新开仓（总份 3 单份 1 开一手后又开一手）——无在途挂单一律警告不执行。
+// 旧实现静默变成新开仓（总份 3 单份 1 开一手后又开一手）——无在途挂单一律不新开仓。
+// 2026-12-08 用户实证「点修改价格没保存」：无在途普通开仓单时改为**只保存差价**
+// （save_prices 通道，不下单）；平仓通道单不在此处替换（is_close 会丢失）。
 async function modify(action) {
   const spread = form[OPEN_INPUT[action]];
   if (spread == null) {
@@ -204,15 +231,17 @@ async function modify(action) {
   }
   const old = openTriggerOf(action);
   if (!old) {
-    message.warning("该方向无在途挂单可修改（可能已触发成交/开仓）——确要新开仓请点「启动」");
+    try {
+      await savePricesOnly(action);
+    } catch (e) {
+      message.error(String(e));
+    }
     return;
   }
   try {
-    await doPlace(action, spread, old?.trigger_id);
-    if (old) {
-      await store.cancelTrigger(s.value.id, old.trigger_id);
-      message.success("已按新价格重新挂单");
-    }
+    await doPlace(action, spread, old.trigger_id);
+    await store.cancelTrigger(s.value.id, old.trigger_id);
+    message.success("已按新价格重新挂单");
   } catch (e) {
     message.error(String(e));
   }
@@ -248,7 +277,7 @@ async function closeNow(side) {
     return;
   }
   const action = side === "short" ? "open_long" : "open_short";  // 平空=买回=多开方向
-  const old = openTriggerOf(action);  // 旧的平仓尝试挂单自动替换
+  const old = anyTriggerOf(action);  // 旧的平仓尝试挂单自动替换（同 action 任意单）
   try {
     await store.placeTrigger(st.id, {
       action, spread, lots: st.single_lots,
