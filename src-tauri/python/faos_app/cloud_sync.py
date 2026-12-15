@@ -168,6 +168,11 @@ class CloudSync:
 
             log(f"FAOS_CLOUD_STATE_FAIL {e}")
 
+    def remember_applied(self, updated_at: Optional[str]) -> None:
+        """云端覆盖本地后记录锚点（2026-12-15 修复：apply_cloud 分支旧未写锚点，
+        且 main 从未传 state_path——锚点恒 None 导致每次登录都重复 apply_cloud）。"""
+        self._write_state(updated_at)
+
     def upload_local(self, payload: str) -> bool:
         """同步上传（云端首次引导/本机较新覆盖）：成功返回 True 并记录锚点。"""
         client = self._get_client()

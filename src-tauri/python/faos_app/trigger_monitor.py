@@ -30,12 +30,22 @@ class SpreadExecutor(Protocol):
         """返回 algoid；返回 None 表示 CTP 未就绪（触发单保留）。"""
 
 
-_SIDE_OF = {
-    TriggerAction.open_short: "short",
-    TriggerAction.close_long: "short",
-    TriggerAction.open_long: "long",
-    TriggerAction.close_short: "long",
-}
+def _position_side(t) -> str:
+    """触发单/算法作用的持仓方向（执行中放行判定口径）。
+
+    2026-12-15 用户实证：平多走平仓通道（action=open_short, is_close=True），旧映射
+    按 action 把它记成 "short"（与做空开仓同侧），导致「做多有在执行中的平仓时
+    反向做空打不开」——执行中 gate 把普通 open_short 当成同向挡掉。改为按
+    **作用持仓方向**：
+    - 平仓通道：平多(open_short,is_close)→多头 "long"；平空(open_long,is_close)→空头 "short"
+    - 普通开仓：open_short→"short"、open_long→"long"
+    - 原生 close_short（空平）→"short"；close_long（多平）→"long"
+    """
+    if getattr(t, "is_close", False):
+        return "long" if t.action == TriggerAction.open_short else "short"
+    if t.action in (TriggerAction.open_short, TriggerAction.close_short):
+        return "short"
+    return "long"
 
 
 class TriggerMonitor:
@@ -51,18 +61,37 @@ class TriggerMonitor:
         self._executor = executor
 
     def on_spread(self, pair: str, q: SpreadQuote) -> None:
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import trading_day_str, trigger_trading_day
+
+        now_day = trading_day_str(_dt.now())
         for s in self._manager.store.list():
             if s.pair != pair or not s.triggers:
                 continue
             running = self._running_sides.get(s.id, set())
             for t in list(s.triggers):
+                # 跨交易日遗留挂单兜底（2026-12-15 用户实证：21:00 开盘旧挂单自动
+                # 成交）——点火前再校验归属交易日，过期即撤（不等周期巡检）
+                if (trigger_trading_day(t.created_at) or now_day) < now_day:
+                    from faos_app.log import log
+
+                    s.triggers.remove(t)
+                    self._manager.store.update(s)
+                    self._manager.push.strategy(s)
+                    log(f"FAOS_TRIGGER_EXPIRED #{s.id} {s.pair} {t.action.value}@{t.spread}"
+                        f"{'（平仓通道）' if getattr(t, 'is_close', False) else ''}"
+                        " 跨交易日遗留挂单已撤销")
+                    continue
                 if s.status not in (StrategyStatus.active, StrategyStatus.armed):
                     if s.status != StrategyStatus.executing:
                         continue
-                    # executing：仅对向开仓放行（2026-10-13 用户定稿）；
-                    # 同向与平仓仍等算法完成（I2：开仓未完成不对零/漂移持仓平仓）
-                    if t.action not in (TriggerAction.open_short, TriggerAction.open_long) \
-                            or _SIDE_OF[t.action] in running:
+                    # executing：仅普通开仓且方向未被占用才放行（2026-10-13 用户定稿；
+                    # 2026-12-15 用户实证区分平仓通道/平仓动作——平多执行中允许反向做空）；
+                    # 平仓（含平仓通道 is_close）与同向开仓仍等算法完成（I2 保持）
+                    is_plain_open = t.action in (TriggerAction.open_short, TriggerAction.open_long) \
+                        and not getattr(t, "is_close", False)
+                    if not is_plain_open or _position_side(t) in running:
                         continue
                 if t.action == TriggerAction.close_short and s.held_short_units < 1e-9:
                     continue  # 状态漂移兜底：无空头持仓不执行空平（双向份口径）
@@ -128,8 +157,8 @@ class TriggerMonitor:
                 s.active_algos.append(algoid)
                 s.executing_action = t.action.value  # 执行中方向可见（触发单已消费、held 未更新）
                 s.status = StrategyStatus.executing
-                self._running_sides.setdefault(s.id, set()).add(_SIDE_OF[t.action])
-                self._algo_side[algoid] = _SIDE_OF[t.action]
+                self._running_sides.setdefault(s.id, set()).add(_position_side(t))
+                self._algo_side[algoid] = _position_side(t)
                 self._manager.store.update(s)
                 self._manager.push.strategy(s)
 

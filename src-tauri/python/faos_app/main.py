@@ -42,7 +42,8 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
     # 云端策略同步（2026-10-27）：strategies.json 落盘即异步双写 Redis；
     # CTP 就绪后云端优先覆盖本地（见 _on_ctp_ready）。未配置/不可达静默降级。
     cs = settings.cloud
-    cloud = CloudSync(cs.redis_host, cs.redis_port, cs.redis_password, cs.redis_db)
+    cloud = CloudSync(cs.redis_host, cs.redis_port, cs.redis_password, cs.redis_db,
+                      state_path=default_data_dir() / "cloud_sync_state.json")
     store.save_hook = cloud.push_async
 
     from faos_app.ctp import CtpService
@@ -102,6 +103,11 @@ def _build_services(settings: Settings, portal, pusher: Pusher) -> AppState:
                 await anyio.sleep(1)
                 try:
                     close_risk.tick(_dt.now())
+                except Exception:
+                    pass
+                try:
+                    # 跨交易日巡检：撤单计数清零 + 清上一交易日遗留挂单（2026-12-15）
+                    manager.roll_daily_state(_dt.now())
                 except Exception:
                     pass
 
@@ -172,6 +178,7 @@ def _on_ctp_ready(state, ctp, portal) -> None:
             verdict = decide_sync(cloud_data, last_seen, local_count)
             if verdict == "apply_cloud":
                 n = _apply_cloud_strategies(state, cloud_data["strategies"])
+                cloud.remember_applied(cloud_data.get("updated_at"))  # 锚点=本次已应用云端版本
                 log(f"FAOS_CLOUD_APPLIED {cloud.key} 云端被其他机器更新过，覆盖本地 "
                     f"{n} 条策略（云端时间 {cloud_data.get('updated_at')}，"
                     f"本机锚点 {last_seen}）")

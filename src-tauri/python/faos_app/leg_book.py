@@ -19,6 +19,24 @@ def trading_day_str(now) -> str:
     return d.isoformat()
 
 
+def trigger_trading_day(created_at: str) -> str:
+    """触发单归属交易日（用于跨交易日清空上一交易日挂单，2026-12-15）。
+
+    按创建时间：日盘 15:00 收盘后挂的单（15:00~20:59 夜盘准备 + 21:00 后夜盘）
+    归属下一交易日；日盘时段（含凌晨夜盘延续 00:00~02:30，日历日即当前交易日）
+    归属当日。解析失败返回 ""（调用方按不清理处理）。"""
+    from datetime import datetime, timedelta
+
+    try:
+        ts = datetime.fromisoformat(str(created_at))
+    except Exception:
+        return ""
+    d = ts.date()
+    if ts.hour >= 15:
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
 def roll_book(s, now) -> bool:
     """跨交易日结转：账本归属日 ≠ 当前交易日 → 各腿今仓转昨仓（td→yd）。
 

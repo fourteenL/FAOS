@@ -462,11 +462,11 @@ class StrategyManager:
         """保存人工差价（不下单、不动触发单）——「修改」按钮在无在途挂单时的通道。
 
         2026-12-08 用户实证：差价的唯一持久化途径曾是「成功挂/改单」，无挂单点
-        修改只弹警告不保存（12-07 日志 3 次配对校验拒单价格未落库）。现在保存
-        =记录用户意图：**不做开平配对校验**（配对只在挂单时约束）；哨兵价不落
-        （与 place_trigger 同口径，±999 立即触发测试价不冲掉人工价）。"""
+        修改只弹警告不保存。2026-12-15 用户实证补充：保存差价也要做开平配对
+        校验（多开<多平、空开>空平；12-14 log 多开 -3 / 多平 -9 被直接保存放行）；
+        哨兵价不落（与 place_trigger 同口径，±999 立即触发测试价不冲掉人工价）。"""
         s = self._require(strategy_id)
-        changed = False
+        updates = {}
         for val, field in ((open_short, "manual_open_short"),
                            (close_short, "manual_close_short"),
                            (open_long, "manual_open_long"),
@@ -475,16 +475,24 @@ class StrategyManager:
                 continue  # 未填字段不动（部分保存）
             if abs(float(val)) >= _SENTINEL_ABS:
                 continue  # 哨兵价不落盘（测试/立即触发单不冲掉人工价差）
-            setattr(s, field, float(val))
-            changed = True
-        if changed:
-            from faos_app.log import log
+            updates[field] = float(val)
+        if not updates:
+            return s
+        # 以「写入后的生效值」校验（新值优先、未写侧用已存值；未设置侧跳过）
+        def _eff(field):
+            return updates.get(field, getattr(s, field))
 
-            log(f"FAOS_OP #{strategy_id} {s.pair} 保存差价（未下单）"
-                f" 空开={s.manual_open_short} 空平={s.manual_close_short}"
-                f" 多开={s.manual_open_long} 多平={s.manual_close_long}")
-            self._store.update(s)
-            self._push.strategy(s)
+        _validate_price_pair(_eff("manual_open_long"), _eff("manual_close_long"), "做多")
+        _validate_price_pair(_eff("manual_open_short"), _eff("manual_close_short"), "做空")
+        for field, val in updates.items():
+            setattr(s, field, val)
+        from faos_app.log import log
+
+        log(f"FAOS_OP #{strategy_id} {s.pair} 保存差价（未下单）"
+            f" 空开={s.manual_open_short} 空平={s.manual_close_short}"
+            f" 多开={s.manual_open_long} 多平={s.manual_close_long}")
+        self._store.update(s)
+        self._push.strategy(s)
         return s
 
     def place_trigger(self, strategy_id: int, action: TriggerAction, spread: float,
@@ -550,8 +558,12 @@ class StrategyManager:
         # 「平仓」按钮的 is_close 通道。此前当日曾停用反方向（防程序猜平仓意图），
         # 实测用户持仓位时反向开单被一律拦下（faos.log 21:31 REJECT 实证）——
         # 误导源是 UI 按持仓方向猜「平仓」标注，改为按单据 is_close 真实通道标注。
-        same = next((t for t in s.triggers if t.action == action), None)
+        same = next((t for t in s.triggers
+                     if t.action == action
+                     and bool(getattr(t, "is_close", False)) == bool(is_close_order)), None)
         if same is not None and same.trigger_id != replace_trigger_id:
+            if is_close_order:
+                raise ValueError("该方向已有平仓触发单（请用「平仓」按钮改价或等待成交）")
             if action in _OPEN_ACTIONS:
                 raise ValueError("该方向开仓触发单已存在（做空/做多可并存，同方向仅一张），请用「修改」改价")
             raise ValueError("该方向平仓触发单已存在")
@@ -598,20 +610,26 @@ class StrategyManager:
             open_f, close_f = "manual_open_long", "manual_close_long"
         writes_open = not is_close_order and action in (TriggerAction.open_short,
                                                         TriggerAction.open_long)
-        if writes_open:
-            new_open = spread
-            new_close = companion_spread if companion_spread is not None \
-                else getattr(s, close_f)
-            # 配对校验只约束开仓配对（2026-10-28 用户需求）；**平仓通道不校验**
-            # （2026-11-02 用户实证：旧仓 97 开、价差跌到 -99 止损平仓被「多开必须
-            # 小于多平」拦死——平仓是既有持仓的退出，止盈止损由用户自主决定；
-            # 填错方向顶多不触发，按持仓 clamp 无敞口风险）。
-            # **自动开平接力不校验**（skip_pair_check，2026-11-24 用户实证：第一手
-            # 开 -2 平 -9 后改第二手 开 3 平 2.5，平仓成交后链挂开仓单被「空开 -1
-            # 不高于空平 2.5」拦死断链、剩 3 手空仓无人管——循环是用户明确开启的
-            # 既定策略，每手价差本就人工填写，程序不猜盈亏）
-            if not skip_pair_check:
+        writes_close = (is_close_order and action in (TriggerAction.open_short,
+                                                      TriggerAction.open_long)) \
+            or action in (TriggerAction.close_short, TriggerAction.close_long)
+        if not skip_pair_check:
+            if writes_open:
+                new_open = spread
+                new_close = companion_spread if companion_spread is not None \
+                    else getattr(s, close_f)
+                # 开仓配对校验（2026-10-28 用户需求：多开 < 多平、空开 > 空平）。
+                # 自动开平接力不校验（skip_pair_check，2026-11-24 用户实证：第一手
+                # 开 -2 平 -9 后改第二手 开 3 平 2.5，平仓成交后链挂开仓单被「空开 -1
+                # 不高于空平 2.5」拦死断链、剩 3 手空仓无人管——循环是用户明确开启的
+                # 既定策略，每手价差本就人工填写，程序不猜盈亏）
                 _validate_price_pair(new_open, new_close, side_zh)
+            elif writes_close:
+                # 平仓对已存开价校验（2026-12-15 用户实证恢复 10-28 口径：12-14 09:35
+                # 多开 -3、多平 -9 的倒挂平仓被判为「平仓的限制没加上」——11-02 曾为
+                # 止损放宽平仓通道，现按用户要求恢复：多平 > 多开 / 空平 < 空开；
+                # 自动开平接力仍用 skip_pair_check 放行，哨兵/未设置侧跳过）
+                _validate_price_pair(getattr(s, open_f), spread, side_zh)
         # 平仓单只写平价字段（含平仓通道反向单与原生 close_* 动作）
         # 哨兵价不落策略价差（2026-11-11 用户实证：±999/±9999 立即触发/测试单
         # 会把人工保存的差价冲掉，之后输入框与表格列显示的都是哨兵值）
@@ -908,6 +926,61 @@ class StrategyManager:
             save_snapshot(snapshot_path, account, ctp.get_positions())
         return len(fixes)
 
+    def _expire_stale_triggers(self, s, now) -> int:
+        """清除归属交易日早于当前交易日的遗留挂单（返回清除张数）。
+
+        2026-12-15 用户实证（12-14 20:50 重启）：上一交易日日盘挂单被 recover 原样
+        重挂（armed），21:00 夜盘开盘按旧价自动成交多笔。跨交易日必须清空旧挂单；
+        15:00 收盘后~20:59（夜盘准备）挂的单归属下一交易日、21:00 边界不清
+        （见 leg_book.trigger_trading_day）。"""
+        from faos_app.leg_book import trigger_trading_day, trading_day_str
+
+        cur = trading_day_str(now)
+        stale = [t for t in s.triggers
+                 if (trigger_trading_day(t.created_at) or cur) < cur]
+        if not stale:
+            return 0
+        s.triggers = [t for t in s.triggers if t not in stale]
+        if s.status == StrategyStatus.armed and not s.triggers and not s.active_algos:
+            s.status = StrategyStatus.active
+        return len(stale)
+
+    def roll_daily_state(self, now=None) -> int:
+        """跨交易日巡检（周期调用，幂等）：撤单计数清零 + 清掉上一交易日遗留挂单。
+
+        2026-12-15 用户实证（12-14 log）：①应用 20:50 启动（早于 21:00 交易日边界）
+        → recover 用旧交易日判定「未跨日」→ 撤单数不归零；②上一交易日挂单重启原样
+        重挂、21:00 开盘自动成交多笔。由 main 收盘风控循环每秒调用，交易日翻转即
+        清零/清挂单并推送前端。"""
+        from datetime import datetime as _dt
+
+        from faos_app.leg_book import roll_daily_cancel_count
+
+        now = now or _dt.now()
+        changed_n, dropped_total, ids = 0, 0, []
+        for s in self._store.list():
+            changed = False
+            if roll_daily_cancel_count(s, now):
+                changed = True
+            n = self._expire_stale_triggers(s, now)
+            if n:
+                changed = True
+                dropped_total += n
+                ids.append(f"#{s.id}")
+            if changed:
+                self._store.update(s)
+                self._push.strategy(s)
+                changed_n += 1
+        if dropped_total:
+            from faos_app.log import log
+
+            log(f"FAOS_DAILY_ROLL 跨交易日清理：清除上一交易日遗留挂单 {dropped_total} 张"
+                f"（{'、'.join(ids)}）")
+            self._push.notice(
+                "info", f"跨交易日已重置：撤单计数清零，清除上一交易日遗留挂单 "
+                f"{dropped_total} 张（{'、'.join(ids)}）——如需继续请重新挂单")
+        return changed_n
+
     def recover(self) -> None:
         """启动恢复：清除运行中算法状态；触发单保留并重挂（armed）；
         旧默认交易参数（5/5/对手价/对手价）归一为新默认（A挂价+0 / B对手价+100）；
@@ -917,16 +990,19 @@ class StrategyManager:
         from datetime import datetime as _dt
         from faos_app.leg_book import roll_book, roll_daily_cancel_count
 
+        now = _dt.now()
         all_legs = sorted({f"{s.leg_a}.SHFE" for s in self._store.list()}
                           | {f"{s.leg_b}.SHFE" for s in self._store.list()})
         if all_legs:
             self._legs_subscriber(all_legs)  # 网关缓冲到登录后生效
         for s in self._store.list():
             changed = False
-            if roll_book(s, _dt.now()):
+            if roll_book(s, now):
                 changed = True
-            if roll_daily_cancel_count(s, _dt.now()):  # 撤单数按交易日清零（2026-10-31）
+            if roll_daily_cancel_count(s, now):  # 撤单数按交易日清零（2026-10-31）
                 changed = True
+            if self._expire_stale_triggers(s, now):
+                changed = True  # 上一交易日遗留挂单清空（2026-12-15 用户实证）
             if (s.slip_a, s.slip_b, s.order_type_a, s.order_type_b) == (5, 5, "对手价", "对手价"):
                 s.slip_a, s.slip_b = 0, 100
                 s.order_type_a, s.order_type_b = "挂价", "对手价"

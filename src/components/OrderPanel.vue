@@ -127,7 +127,7 @@ const stopDisabled = (side) => {
 // 替换，修改误碰会把 is_close 改成普通开仓（faos-2026-12-07.log 09:15:38 实证：
 // PLACED open_long@-1.14 无平仓通道标记 + 撤销 open_long@-0.92（平仓通道））
 const openTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action && !t.is_close);
-const anyTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action);
+const closeTriggerOf = (action) => s.value?.triggers.find((t) => t.action === action && t.is_close);
 
 const OPEN_INPUT = { open_short: "open_short", open_long: "open_long" };
 const COMPANION_INPUT = { open_short: "close_short", open_long: "close_long" };
@@ -210,11 +210,8 @@ async function start(action) {
     message.warning(`已有未触发的${which}开仓挂单，请用「修改」改价或先「停止」`);
     return;
   }
-  if (anyTriggerOf(action)) {
-    // 同 action 还有平仓通道单（平仓单共用开仓动作方向）：先等成交/停止平仓
-    message.warning("该方向有平仓在途单，请等平仓成交或先「停止平仓」再启动");
-    return;
-  }
+  // 平仓通道单（is_close）与普通开仓单分属不同通道，不再互挡：平多执行中允许
+  // 反向做空（2026-12-15 用户实证「做多有在执行中的平仓反向做空开不了」）
   await doPlace(action, spread);
 }
 
@@ -277,7 +274,7 @@ async function closeNow(side) {
     return;
   }
   const action = side === "short" ? "open_long" : "open_short";  // 平空=买回=多开方向
-  const old = anyTriggerOf(action);  // 旧的平仓尝试挂单自动替换（同 action 任意单）
+  const old = closeTriggerOf(action);  // 只替换旧的平仓通道单（不误撤普通开仓挂单）
   try {
     await store.placeTrigger(st.id, {
       action, spread, lots: st.single_lots,
