@@ -64,6 +64,7 @@ class PlaceTriggerBody(IdBody):
     companion_spread: Optional[float] = None  # 开仓下单时对应的平仓价一并保存
     replace_trigger_id: Optional[str] = None  # 修改挂单价：旧单稍后撤，净敞口按差值计
     is_close_order: bool = False  # 平仓按钮通道（反向开仓平仓唯一入口）
+    stop_loss: bool = False  # 止损标记：跳过开平配对校验（允许亏损价差平仓）
 
 
 class CancelTriggerBody(IdBody):
@@ -76,6 +77,7 @@ class SavePricesBody(IdBody):
     close_short: Optional[float] = None
     open_long: Optional[float] = None
     close_long: Optional[float] = None
+    stop_loss: bool = False  # 止损标记：跳过开平配对校验（2026-12-15）
 
 
 class LegBody(IdBody):
@@ -325,7 +327,8 @@ async def place_trigger(body: PlaceTriggerBody, state: Annotated[AppState, State
         return state.manager.place_trigger(body.strategy_id, action, body.spread, body.lots,
                                             companion_spread=body.companion_spread,
                                             replace_trigger_id=body.replace_trigger_id,
-                                            is_close_order=body.is_close_order)
+                                            is_close_order=body.is_close_order,
+                                            stop_loss=body.stop_loss)
 
     return _guard(state, run)
 
@@ -340,7 +343,7 @@ async def save_prices(body: SavePricesBody, state: Annotated[AppState, State()])
     """保存人工差价（不下单）——修改按钮无在途挂单时的通道（2026-12-08）。"""
     return _guard(state, lambda: state.manager.save_manual_prices(
         body.strategy_id, open_short=body.open_short, close_short=body.close_short,
-        open_long=body.open_long, close_long=body.close_long))
+        open_long=body.open_long, close_long=body.close_long, stop_loss=body.stop_loss))
 
 
 @commands.command()

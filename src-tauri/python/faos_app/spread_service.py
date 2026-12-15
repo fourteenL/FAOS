@@ -239,7 +239,7 @@ class SpreadService:
             # 重挂要保留平仓通道身份（2026-10-21 修正：旧实现超时重挂把平仓单变成
             # 普通开仓单，会反向开新仓）
             self._algo_rearm[algoid] = (strategy.id, trigger.action, trigger.spread,
-                                        trigger.lots, closing)
+                                        trigger.lots, closing, bool(getattr(trigger, "stop_loss", False)))
             self._algo_traded[algoid] = 0
         return algoid or None
 
@@ -366,11 +366,13 @@ class SpreadService:
             log(f"FAOS_WATCHDOG_TIMEOUT {algoid} 超时 {timeout}s 停止 traded={traded:g}")
             if rearm is not None and traded == 0 and self._rearm_fn is not None:
                 try:
-                    sid, action, spread, lots, closing = rearm
+                    sid, action, spread, lots, closing, *rest = rearm
+                    stop_loss = bool(rest[0]) if rest else False
                     n = self._rearm_counts.get((sid, action.value, spread), 0) + 1
                     self._rearm_counts[(sid, action.value, spread)] = n
+                    extra_kw = {"stop_loss": True} if stop_loss else {}
                     self._rearm_fn(sid, action, spread, lots, is_close_order=closing,
-                                   timeout_rearm=n)
+                                   timeout_rearm=n, **extra_kw)
                     self._push.notice(
                         "warn", f"价差算法 {algoid} 追价超时（{timeout} 秒未成交），已停止并"
                         + ("原价重挂平仓触发单" if closing else "原价重挂触发单")
@@ -821,7 +823,7 @@ class SpreadService:
         （2026-10-20 实证：执行中 held 未更新，1 秒内双挂同向单 → 总份 1 开成 2 份）。"""
         out = {"long": 0.0, "short": 0.0}
         for rearm in self._algo_rearm.values():
-            sid, action, _, lots, closing = rearm
+            sid, action, _, lots, closing, *_ = rearm
             if sid != strategy_id or closing:
                 continue
             key = "long" if _ACTION_DIRECTION[action] == Direction.LONG else "short"

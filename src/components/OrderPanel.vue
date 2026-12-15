@@ -6,6 +6,11 @@ import { useAppStore, tickPrecision } from "../stores/app.js";
 const store = useAppStore();
 const form = reactive({ open_short: null, close_short: null, open_long: null, close_long: null });
 
+// 止损平仓标记（2026-12-15 用户定稿）：默认强制执行开平配对校验（多平>多开、
+// 空平<空开）；勾选后该方向平仓/保存平价跳过配对校验（保留止损允许）。
+const stopLoss = reactive({ short: false, long: false });
+const STOP_LOSS_TIP = "止损平仓：允许亏损价差（跳过「多开<多平 / 空开>空平」配对校验）——平仓/保存差价时生效";
+
 const s = computed(() => store.selected);
 
 // 自动开平循环（2026-11-21 用户需求）：勾选后该方向开仓成交自动挂平仓单、
@@ -137,13 +142,15 @@ const COMPANION_INPUT = { open_short: "close_short", open_long: "close_long" };
 async function savePricesOnly(action) {
   const openField = OPEN_INPUT[action];
   const closeField = COMPANION_INPUT[action];
+  const side = action === "open_short" ? "short" : "long";
   const body = {};
   body[openField] = form[openField] ?? undefined;
   if (form[closeField] != null) body[closeField] = form[closeField];
+  if (stopLoss[side]) body.stop_loss = true;  // 止损标记：跳过开平配对校验
   await store.savePrices(s.value.id, body);
   dirty.delete(openField);
   dirty.delete(closeField);
-  message.success("差价已保存（该方向无在途挂单，未下单）");
+  message.success("差价已保存（该方向无在途挂单，未下单）" + (stopLoss[side] ? "·止损标记" : ""));
 }
 
 // 平仓等待可视化（2026-10-24）：本策略平仓单挂出后的状态文案——
@@ -175,11 +182,13 @@ function closeWaitTextTick(side) { clockTick.value; return closeWaitText(side); 
 async function doPlace(action, spread, replaceTriggerId) {
   const companion = action === "open_short" ? form.close_short
     : action === "open_long" ? form.close_long : null;  // 开仓时对应平仓价一并保存
+  const side = action === "open_short" ? "short" : "long";
   try {
     await store.placeTrigger(s.value.id, {
       action, spread, lots: s.value.single_lots,
       companion_spread: companion ?? undefined,
       replace_trigger_id: replaceTriggerId ?? undefined,
+      stop_loss: stopLoss[side] ? true : undefined,  // 止损标记：跳过开平配对校验
     });
     dirty.delete(action);  // 下单确认：该字段恢复跟随（显示挂单价）
     dirty.delete(COMPANION_INPUT[action]);  // 伴随平仓价同批保存：恢复跟随保存价
@@ -280,6 +289,7 @@ async function closeNow(side) {
       action, spread, lots: st.single_lots,
       replace_trigger_id: old?.trigger_id,
       is_close_order: true,  // 平仓按钮通道（反向开仓的唯一入口）
+      stop_loss: stopLoss[side] ? true : undefined,  // 止损平仓标记（跳过配对校验）
     });
     if (old) await store.cancelTrigger(st.id, old.trigger_id);
     message.success(`平仓单已挂出：${side === "short" ? "买回" : "卖出"} ${st.single_lots} 份 @差价 ${spread}`
@@ -335,6 +345,7 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
           <a-input-number v-model:value="form.close_short" :step="step" :precision="precision" size="small" style="width: 90px" @change="markDirty('close_short')" />
           <span class="cur" :class="{ off: !cur?.live }" title="实时空开价差（做空触发条件：空开 ≥ 填价；填价 ≤ 当前值即立即触发）">{{ fmtLive(cur?.short_open) }}</span>
           <span v-if="staleText" class="stale" title="任一腿行情停滞超阈值即不合成不触发（阈值可在设置中调整）；「无行情」=该腿从未收到 tick（远月/夜盘常无行情）">{{ staleText }}</span>
+          <a-checkbox v-model:checked="stopLoss.short" size="small" class="loss-ck" :title="STOP_LOSS_TIP">止损</a-checkbox>
           <a-button size="small" danger :disabled="!(s.held_short_units > 0)" title="按空平差价挂买回单，份数=单份（封顶空头持仓）；多次点击逐份平" @click="closeNow('short')">平仓</a-button>
           <span v-if="closeWaitTextTick('short')" class="wait">{{ closeWaitTextTick('short') }}</span>
           <a-button size="small" :disabled="!hasCloseActivity('short')" title="撤销本方向平仓挂单并停止执行中的平仓算法" @click="stopCurrent('short')">停止平仓</a-button>
@@ -357,6 +368,7 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
           <a-input-number v-model:value="form.close_long" :step="step" :precision="precision" size="small" style="width: 90px" @change="markDirty('close_long')" />
           <span class="cur" :class="{ off: !cur?.live }" title="实时多开价差（做多触发条件：多开 ≤ 填价；填价 ≥ 当前值即立即触发）">{{ fmtLive(cur?.long_open) }}</span>
           <span v-if="staleText" class="stale" title="任一腿行情停滞超阈值即不合成不触发（阈值可在设置中调整）；「无行情」=该腿从未收到 tick（远月/夜盘常无行情）">{{ staleText }}</span>
+          <a-checkbox v-model:checked="stopLoss.long" size="small" class="loss-ck" :title="STOP_LOSS_TIP">止损</a-checkbox>
           <a-button size="small" danger :disabled="!(s.held_long_units > 0)" title="按多平差价挂卖出单，份数=单份（封顶多头持仓）；多次点击逐份平" @click="closeNow('long')">平仓</a-button>
           <span v-if="closeWaitTextTick('long')" class="wait">{{ closeWaitTextTick('long') }}</span>
           <a-button size="small" :disabled="!hasCloseActivity('long')" title="撤销本方向平仓挂单并停止执行中的平仓算法" @click="stopCurrent('long')">停止平仓</a-button>
@@ -369,7 +381,7 @@ const ACTION_ZH = { open_short: "做空开", open_long: "做多开", close_short
       <div v-if="!s.triggers.length" class="muted">无挂单</div>
       <div v-for="t in s.triggers" :key="t.trigger_id" class="row">
         <span>
-          {{ ACTION_ZH[t.action] }}{{ t.is_close ? "（平仓）" : "" }}
+          {{ ACTION_ZH[t.action] }}{{ t.is_close ? "（平仓）" : "" }}{{ t.stop_loss ? "（止损）" : "" }}
           差价 {{ fmt(t.spread) }} × {{ t.lots }} 份
         </span>
         <a @click="cancelTrigger(t.trigger_id)">取消</a>

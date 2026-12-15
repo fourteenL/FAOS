@@ -458,13 +458,15 @@ class StrategyManager:
     # -- 触发单 ---------------------------------------------------------------
 
     def save_manual_prices(self, strategy_id: int, open_short=None, close_short=None,
-                           open_long=None, close_long=None) -> Strategy:
+                           open_long=None, close_long=None,
+                           stop_loss: bool = False) -> Strategy:
         """保存人工差价（不下单、不动触发单）——「修改」按钮在无在途挂单时的通道。
 
         2026-12-08 用户实证：差价的唯一持久化途径曾是「成功挂/改单」，无挂单点
         修改只弹警告不保存。2026-12-15 用户实证补充：保存差价也要做开平配对
         校验（多开<多平、空开>空平；12-14 log 多开 -3 / 多平 -9 被直接保存放行）；
-        哨兵价不落（与 place_trigger 同口径，±999 立即触发测试价不冲掉人工价）。"""
+        **stop_loss=True（止损标记）跳过配对校验**（保留止损允许，2026-12-15 用户
+        定稿）；哨兵价不落（与 place_trigger 同口径，±999 立即触发测试价不冲掉人工价）。"""
         s = self._require(strategy_id)
         updates = {}
         for val, field in ((open_short, "manual_open_short"),
@@ -478,17 +480,19 @@ class StrategyManager:
             updates[field] = float(val)
         if not updates:
             return s
-        # 以「写入后的生效值」校验（新值优先、未写侧用已存值；未设置侧跳过）
-        def _eff(field):
-            return updates.get(field, getattr(s, field))
+        if not stop_loss:
+            # 以「写入后的生效值」校验（新值优先、未写侧用已存值；未设置侧跳过）
+            def _eff(field):
+                return updates.get(field, getattr(s, field))
 
-        _validate_price_pair(_eff("manual_open_long"), _eff("manual_close_long"), "做多")
-        _validate_price_pair(_eff("manual_open_short"), _eff("manual_close_short"), "做空")
+            _validate_price_pair(_eff("manual_open_long"), _eff("manual_close_long"), "做多")
+            _validate_price_pair(_eff("manual_open_short"), _eff("manual_close_short"), "做空")
         for field, val in updates.items():
             setattr(s, field, val)
         from faos_app.log import log
 
-        log(f"FAOS_OP #{strategy_id} {s.pair} 保存差价（未下单）"
+        log(f"FAOS_OP #{strategy_id} {s.pair} 保存差价（未下单"
+            f"{'·止损标记' if stop_loss else ''}）"
             f" 空开={s.manual_open_short} 空平={s.manual_close_short}"
             f" 多开={s.manual_open_long} 多平={s.manual_close_long}")
         self._store.update(s)
@@ -500,16 +504,18 @@ class StrategyManager:
                       replace_trigger_id: Optional[str] = None,
                       is_close_order: bool = False,
                       timeout_rearm: int = 0,
-                      skip_pair_check: bool = False) -> Trigger:
+                      skip_pair_check: bool = False,
+                      stop_loss: bool = False) -> Trigger:
         """挂触发单；被拒（重复/超总份/无持仓等）时写 FAOS_TRIGGER_REJECT 日志再抛出。
 
         2026-10-13 实测教训：用户平仓被拒但 faos.log 无痕迹，问题无法定位——
         被拒的挂单必须留证据（REJECT 带持仓/总份上下文）。replace_trigger_id=
-        修改挂单价场景（净敞口按新旧差值计）。"""
+        修改挂单价场景（净敞口按新旧差值计）。stop_loss=止损标记（跳过配对校验，
+        2026-12-15 用户定稿：保留止损允许，平仓默认仍受多平>多开约束）。"""
         try:
             return self._place_trigger(strategy_id, action, spread, lots, companion_spread,
                                        replace_trigger_id, is_close_order, timeout_rearm,
-                                       skip_pair_check)
+                                       skip_pair_check, stop_loss)
         except ValueError as e:
             from faos_app.log import log
 
@@ -525,7 +531,8 @@ class StrategyManager:
                        replace_trigger_id: Optional[str] = None,
                        is_close_order: bool = False,
                        timeout_rearm: int = 0,
-                       skip_pair_check: bool = False) -> Trigger:
+                       skip_pair_check: bool = False,
+                       stop_loss: bool = False) -> Trigger:
         s = self._require(strategy_id)
         if self._close_risk_locked:
             raise ValueError("临近收盘/休市（风控锁），时点前暂不接受新挂单，时点后自动恢复")
@@ -613,7 +620,7 @@ class StrategyManager:
         writes_close = (is_close_order and action in (TriggerAction.open_short,
                                                       TriggerAction.open_long)) \
             or action in (TriggerAction.close_short, TriggerAction.close_long)
-        if not skip_pair_check:
+        if not skip_pair_check and not stop_loss:
             if writes_open:
                 new_open = spread
                 new_close = companion_spread if companion_spread is not None \
@@ -626,9 +633,8 @@ class StrategyManager:
                 _validate_price_pair(new_open, new_close, side_zh)
             elif writes_close:
                 # 平仓对已存开价校验（2026-12-15 用户实证恢复 10-28 口径：12-14 09:35
-                # 多开 -3、多平 -9 的倒挂平仓被判为「平仓的限制没加上」——11-02 曾为
-                # 止损放宽平仓通道，现按用户要求恢复：多平 > 多开 / 空平 < 空开；
-                # 自动开平接力仍用 skip_pair_check 放行，哨兵/未设置侧跳过）
+                # 多开 -3、多平 -9 的倒挂平仓被判为「平仓的限制没加上」）。默认强制；
+                # 止损平仓由显式 stop_loss 标记放行（保留 11-02 止损自由，用户定稿）。
                 _validate_price_pair(getattr(s, open_f), spread, side_zh)
         # 平仓单只写平价字段（含平仓通道反向单与原生 close_* 动作）
         # 哨兵价不落策略价差（2026-11-11 用户实证：±999/±9999 立即触发/测试单
@@ -648,9 +654,10 @@ class StrategyManager:
 
         log(f"FAOS_TRIGGER_PLACED #{s.id} {s.pair} {action.value}@{spread} lots={lots}"
             f"{'（平仓通道）' if is_close_order else ''}"
+            f"{'（止损）' if stop_loss else ''}"
             + (f"（超时重挂 第{timeout_rearm}次）" if timeout_rearm else ""))
         t = Trigger(trigger_id=f"t{uuid4().hex[:8]}", action=action, spread=spread, lots=lots,
-                    is_close=is_close_order, rearm_count=timeout_rearm)
+                    is_close=is_close_order, stop_loss=bool(stop_loss), rearm_count=timeout_rearm)
         s.triggers.append(t)
         if s.status in (StrategyStatus.active, StrategyStatus.unsubscribed, StrategyStatus.pending):
             s.status = StrategyStatus.armed

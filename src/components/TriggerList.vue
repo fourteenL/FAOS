@@ -21,7 +21,8 @@ const rows = computed(() => {
       out.push({
         id: s.id, pair: s.pair, action: t.action, spread: t.spread,
         lots: t.lots, trigger_id: t.trigger_id,
-        label: (ACTION_ZH[t.action] || t.action) + (closing ? "（平仓）" : ""),
+        label: (ACTION_ZH[t.action] || t.action) + (closing ? "（平仓）" : "")
+          + (t.stop_loss ? "（止损）" : ""),
         wait: `等 ${wait}${rearm}`,
       });
     }
